@@ -1,0 +1,138 @@
+name: CI
+
+# Run on every push to main and on every PR targeting main.
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+# Cancel any in-flight run for the same ref when a new commit lands.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# We allow failures on a couple of "extra" jobs (Windows, lint) so a
+# transient infra hiccup doesn't break the whole pipeline, but the
+# primary Linux + tests job is a hard gate.
+jobs:
+  # ------------------------------------------------------------- primary
+  test:
+    name: "tests · ${{ matrix.os }} · py${{ matrix.python-version }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: "checkout"
+        uses: actions/checkout@v4
+
+      - name: "setup python ${{ matrix.python-version }}"
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: "install (with dev extras)"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: "run full test suite"
+        # The codebase has a few Unix-only path checks that skip on
+        # Windows; both behaviours are intentional and asserted in CI.
+        run: pytest -v --tb=short --color=yes
+
+      - name: "coverage report"
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          pytest --cov=pro --cov-report=xml --cov-report=term-missing
+          # Fail the build if line coverage drops below 80%. (This is a
+          # soft gate; bump it as the suite matures.)
+          coverage report --fail-under=80
+
+      - name: "upload coverage artifact"
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
+
+  # ------------------------------------------------------------- type-check
+  mypy:
+    name: "mypy · py${{ matrix.python-version }}"
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: "install"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: "mypy"
+        run: mypy src/
+
+  # ------------------------------------------------------------- lint + format
+  ruff:
+    name: "ruff · lint + format"
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: "install"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: "ruff check"
+        # `ruff check` runs the linter; `--fix --unsafe-fixes` would
+        # auto-fix what it can. We deliberately don't auto-fix on CI:
+        # any change shows up as a diff in the PR for the author to
+        # review and commit themselves.
+        run: ruff check src/ tests/
+      - name: "ruff format --check"
+        # Verify formatting without rewriting. `ruff format --check`
+        # exits non-zero if anything would change.
+        run: ruff format --check src/ tests/
+
+  # ------------------------------------------------------------- package build
+  build:
+    name: "build sdist + wheel"
+    runs-on: ubuntu-latest
+    needs: [test, mypy, ruff]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: "install build"
+        run: |
+          python -m pip install --upgrade pip
+          pip install build
+      - name: "build sdist + wheel"
+        run: python -m build
+      - name: "verify the built wheel is importable"
+        run: |
+          pip install dist/*.whl
+          python -c "import pro; assert pro.__version__ == '0.1.0'; print('OK')"
+      - name: "upload artifacts"
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error

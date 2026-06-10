@@ -1,0 +1,153 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pro"
+version = "0.1.0"
+description = "Crash-proof, manifest-driven orchestration for sandboxed tasks."
+readme = "README.md"
+license = { text = "TBD" }
+authors = [
+    { name = "PRO contributors" },
+]
+requires-python = ">=3.11"
+keywords = [
+    "orchestration",
+    "manifest",
+    "sandbox",
+    "docker",
+    "checkpoint",
+    "recovery",
+    "cli",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: System :: Systems Administration",
+]
+# Runtime dependencies. Kept intentionally small — every package here
+# is well-known and has a stable API.
+dependencies = [
+    "pydantic>=2.0,<3.0",
+    "pyyaml>=6.0",
+    "tiktoken>=0.4.0",
+    "psutil>=5.9",
+    "filelock>=3.12",
+]
+
+[project.optional-dependencies]
+# `dev` is everything needed to run the test suite + lint + format.
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.21",
+    "pytest-cov>=4.1",
+    "ruff>=0.1",
+    "mypy>=1.7",
+    "types-PyYAML",
+]
+# `docs` builds the Sphinx docs (used by docs/).
+docs = [
+    "sphinx>=7.2",
+    "sphinx-rtd-theme>=1.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/example/pro"
+Documentation = "https://github.com/example/pro/tree/main/docs"
+Repository = "https://github.com/example/pro"
+Issues = "https://github.com/example/pro/issues"
+
+# The CLI entry point. `pro` (and `python -m pro`) both work.
+[project.scripts]
+pro = "pro.cli:main"
+
+# ---------------------------------------------------------------- package data
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"pro" = ["py.typed"]
+
+# -------------------------------------------------------- lint / format / type
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [
+    "build",
+    "dist",
+    ".venv",
+    ".git",
+    "__pycache__",
+]
+
+[tool.ruff.lint]
+# A reasonable, not-overbearing default set.
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import ordering)
+    "B",    # bugbear (common bugs)
+    "UP",   # pyupgrade (modern syntax)
+    "SIM",  # simplify
+]
+ignore = [
+    "E501",   # line length — handled by formatter
+    "B008",   # function call in default argument (used in pydantic models)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "B011",   # assert False is fine in tests
+    "SIM117", # nested with-statements are clearer in tests
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# --------------------------------------------------------------------- mypy
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_incomplete_defs = true
+# Tests are allowed to be looser-typed.
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_incomplete_defs = false
+
+# ------------------------------------------------------------------- pytest
+
+[tool.pytest.ini_options]
+minversion = "7.4"
+testpaths = ["tests"]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+]
+# Integration tests are tagged; the default `pytest` invocation runs
+# everything, but `pytest -m unit` / `pytest -m integration` work.
+markers = [
+    "unit: fast, mocked unit tests (in tests/unit).",
+    "integration: end-to-end tests with mocked docker / LLM (in tests/integration).",
+]
+# Note: PRO tests use the simple `asyncio.run(coro())` pattern in
+# test bodies (no `async def test_*` functions), so no asyncio_mode
+# config is required. Tests that need to await a coroutine wrap
+# the awaitable in `asyncio.run` instead.
