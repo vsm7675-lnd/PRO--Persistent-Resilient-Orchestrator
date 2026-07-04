@@ -134,7 +134,7 @@ class RunnerManager:
         into `docker run` is a flat, easy-to-test list of `--key=value`
         tokens.
         """
-        argv: list[str] = [self.docker_bin, "run", "-d", "--rm"]
+        argv: list[str] = [self.docker_bin, "run", "-d"]
         argv.extend(self.security_profile.canonical_security_argv(merged=True))
         return argv
 
