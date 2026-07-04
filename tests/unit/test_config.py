@@ -1,11 +1,8 @@
 """Tests for pro.config."""
 
-import os
-
 import pytest
 
 from pro.config import LLMConfig, ProConfig, SandboxConfig, TokenConfig, load_config
-
 
 VALID_YAML = """
 llm:
@@ -64,7 +61,7 @@ def test_invalid_yaml_raises(tmp_path):
     """Malformed YAML must raise a clear error from load_config."""
     path = str(tmp_path / "bad.yaml")
     _write(path, "llm: : :\n  not: valid: yaml: [unterminated")
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         load_config(path)
 
 
@@ -86,7 +83,7 @@ sandbox:
   timeout: 300
 """,
     )
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         load_config(path)
 
     # Missing api_key_env specifically
@@ -108,5 +105,5 @@ tokens:
   hard_threshold: 1
 """,
     )
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         load_config(path)

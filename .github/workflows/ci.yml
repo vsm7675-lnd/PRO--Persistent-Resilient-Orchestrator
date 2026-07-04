@@ -90,10 +90,19 @@ jobs:
           mkdir demo && cd demo
           pro init
           pro run --dry-run
+          # The template manifest contains placeholder descriptions; replace them
+          # with real shell commands so the real-docker run can complete.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("manifest.md")
+          text = p.read_text(encoding="utf-8")
+          text = text.replace("first task", "true")
+          text = text.replace("second task", "echo done > /workspace/done.txt")
+          p.write_text(text, encoding="utf-8")
+          PY
           pro run
           # Verify the manifest shows rows completed
           python - <<'PY'
-          import json
           from pro.manifest import Manifest
           m = Manifest("manifest.md")
           assert m.get_by_index(0)["STATUS"] == "COMPLETED", "row 0 should be COMPLETED"

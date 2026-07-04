@@ -9,8 +9,9 @@ If the manifest is corrupt or the resume is ambiguous, raises
 HumanInterventionRequired so a human can decide.
 """
 
+import contextlib
 import os
-from typing import Any, Dict, Optional
+from typing import Any
 
 import psutil
 import yaml
@@ -21,7 +22,7 @@ from pro.manifest import Manifest
 class HumanInterventionRequired(RuntimeError):
     """Raised when auto-recovery cannot safely decide what to do next."""
 
-    def __init__(self, reason: str, details: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, reason: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
         self.details = details or {}
@@ -32,7 +33,7 @@ def _pidfile_is_stale(pidfile: str) -> bool:
     if not os.path.exists(pidfile):
         return False
     try:
-        with open(pidfile, "r", encoding="utf-8") as f:
+        with open(pidfile, encoding="utf-8") as f:
             raw = f.read().strip()
         pid = int(raw)
     except (OSError, ValueError):
@@ -51,13 +52,13 @@ def _validate_manifest_on_disk(manifest_path: str) -> None:
             details={"manifest_path": manifest_path, "issue": "missing"},
         )
     try:
-        with open(manifest_path, "r", encoding="utf-8") as f:
+        with open(manifest_path, encoding="utf-8") as f:
             text = f.read()
     except OSError as e:
         raise HumanInterventionRequired(
             f"manifest file {manifest_path!r} is unreadable: {e}",
             details={"manifest_path": manifest_path, "issue": "unreadable"},
-        )
+        ) from None
     if not text.startswith("---\n"):
         raise HumanInterventionRequired(
             f"manifest {manifest_path!r} is missing YAML frontmatter",
@@ -76,7 +77,7 @@ def _validate_manifest_on_disk(manifest_path: str) -> None:
         raise HumanInterventionRequired(
             f"manifest {manifest_path!r} has invalid YAML: {e}",
             details={"manifest_path": manifest_path, "issue": "yaml_error"},
-        )
+        ) from None
     if not isinstance(parsed, dict):
         raise HumanInterventionRequired(
             f"manifest {manifest_path!r} frontmatter is not a mapping",
@@ -101,7 +102,7 @@ class RefereeRecovery:
         pidfile: str,
         db_path: str,
         manifest_path: str,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Return a resume state if recovery is safe; raise if not."""
         pidfile_present = os.path.exists(pidfile)
 
@@ -120,10 +121,8 @@ class RefereeRecovery:
         # 2/3) Stale or missing pidfile -> recover. Clean up the stale
         # pidfile so future runs aren't confused.
         if pidfile_present:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(pidfile)
-            except OSError:
-                pass
 
         # 4) Validate manifest on disk.
         _validate_manifest_on_disk(manifest_path)
@@ -133,7 +132,7 @@ class RefereeRecovery:
         # that is PENDING / EXECUTING (resume point) and surface anything
         # else (e.g. a HUMAN_INTERVENTION_REQUIRED row) for the human.
         manifest = Manifest(manifest_path)
-        last_completed: Optional[int] = None
+        last_completed: int | None = None
         for i, row in enumerate(manifest.rows):
             status = (row.get("STATUS") or "").upper()
             if status == "COMPLETED":
@@ -159,6 +158,7 @@ class RefereeRecovery:
         if os.path.isfile(db_path):
             try:
                 from pro.database import SQLiteStateStore
+
                 with SQLiteStateStore(db_path) as store:
                     for sid in [
                         r["id"]
@@ -186,19 +186,12 @@ class RefereeRecovery:
                 "reason": "all rows completed; nothing to resume",
             }
         if pidfile_present and last_completed is None:
-            reason = (
-                "stale pidfile detected; no completed work; "
-                f"resuming from index {next_index}"
-            )
+            reason = f"stale pidfile detected; no completed work; resuming from index {next_index}"
         elif pidfile_present:
-            reason = (
-                f"resuming from index {next_index} "
-                f"(last completed = {last_completed})"
-            )
+            reason = f"resuming from index {next_index} (last completed = {last_completed})"
         else:
             reason = (
-                f"no pidfile; resuming from index {next_index} "
-                f"(last completed = {last_completed})"
+                f"no pidfile; resuming from index {next_index} (last completed = {last_completed})"
             )
         return {
             "action": "resume",
@@ -210,5 +203,3 @@ class RefereeRecovery:
             "runner_rows": runner_rows,
             "reason": reason,
         }
-
-

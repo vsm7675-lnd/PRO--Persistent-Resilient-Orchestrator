@@ -4,15 +4,12 @@ import os
 
 import pytest
 
-from pro import secrets as secrets_mod
 from pro.secrets import (
-    ALLOWED_SECRET_KEYS,
     SecretsError,
     load,
     mask,
     scrub_dict,
 )
-
 
 SAMPLE_KEY = "sk-THIS-IS-A-SECRET-VALUE-12345"
 SAMPLE_OTHER = "tkn-ANOTHER-SECRET-67890"
@@ -124,7 +121,6 @@ def test_scrub_dict_rejects_non_dict():
 
 def test_secrets_never_persisted_to_disk(env_with_secrets, tmp_path):
     """Reading secrets via load() must not write anything to disk."""
-    import os
     import glob
 
     store_dir = tmp_path / "scratch"

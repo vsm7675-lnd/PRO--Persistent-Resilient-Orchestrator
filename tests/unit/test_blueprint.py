@@ -1,8 +1,8 @@
 """Tests for pro.blueprint."""
 
 import pytest
-from pro.blueprint import Blueprint
 
+from pro.blueprint import Blueprint
 
 VALID_BLUEPRINT = (
     "---\n"
@@ -70,28 +70,28 @@ def test_missing_required_field_raises(tmp_path):
     missing_project = base.replace("project: demo\n", "")
     path = str(tmp_path / "bp_no_project.md")
     _write(path, missing_project)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         Blueprint(path)
 
     # Missing 'version'
     missing_version = base.replace("version: 1\n", "")
     path = str(tmp_path / "bp_no_version.md")
     _write(path, missing_version)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         Blueprint(path)
 
     # Missing 'checkpoint_policy.mode'
     missing_mode = base.replace("  mode: per-step\n", "")
     path = str(tmp_path / "bp_no_mode.md")
     _write(path, missing_mode)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         Blueprint(path)
 
     # And missing 'checkpoint_policy' entirely
     no_cp = base.replace("checkpoint_policy:\n  mode: per-step\n", "")
     path = str(tmp_path / "bp_no_cp.md")
     _write(path, no_cp)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         Blueprint(path)
 
 
@@ -101,7 +101,7 @@ def test_write_operation_raises(tmp_path):
     _write(path, VALID_BLUEPRINT)
 
     bp = Blueprint(path)
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError):
         bp.save()
-    with pytest.raises(Exception):
+    with pytest.raises(RuntimeError):
         bp.write()

@@ -9,10 +9,8 @@ import json
 import os
 import sys
 import types
-from typing import List
 
 import pytest
-
 
 # --- Test fixtures shared by every mocked layer ----------------------------
 
@@ -31,7 +29,7 @@ SAMPLE_MANIFEST = (
 
 
 class _FakeProc:
-    def __init__(self, args: List[str], rc: int, stdout: str = "", stderr: str = "") -> None:
+    def __init__(self, args: list[str], rc: int, stdout: str = "", stderr: str = "") -> None:
         self.args = list(args)
         self._rc = rc
         self._stdout = stdout.encode("utf-8")
@@ -50,7 +48,7 @@ class _DockerRecorder:
     """Records docker invocations and dispatches canned responses per command."""
 
     def __init__(self) -> None:
-        self.calls: List[List[str]] = []
+        self.calls: list[list[str]] = []
         self.containers: dict = {}  # name -> {"running": bool}
         self.scripted_outputs: dict = {}  # cid -> {"delta": ..., "verify": ...}
         self._counter = 0
@@ -77,8 +75,8 @@ class _DockerRecorder:
         self.calls.append(cmd)
         if cmd[:2] == ["docker", "run"]:
             # Tail: [..., image, cmd1, cmd2, ...] — first is image, then runner cmd
-            image = cmd[-3] if len(cmd) >= 3 else "?"
-            runner_cmd = cmd[-2:]
+            cmd[-3] if len(cmd) >= 3 else "?"
+            cmd[-2:]
             # Allocate a unique container name; the manager will have set the
             # -d flag so the first stdout line is the container id.
             name = f"pro-runner-mock{self._counter + 1:04d}"
@@ -173,9 +171,7 @@ def _simulate_runner(runner_id: str, output_dir: str, task_id: str) -> None:
 # --- the integration test --------------------------------------------------
 
 
-def test_two_runner_handoff(
-    tmp_path, docker: _DockerRecorder, fake_llm, monkeypatch
-) -> None:
+def test_two_runner_handoff(tmp_path, docker: _DockerRecorder, fake_llm, monkeypatch) -> None:
     """End-to-end: two runners, handoff via disk, manifest updates, checkpoint."""
     from pro.checkpoint import CheckpointManager
     from pro.database import SQLiteStateStore
@@ -213,15 +209,11 @@ def test_two_runner_handoff(
         )
         assert isinstance(rid_001, str) and rid_001
         # Sanity: docker run was called with the expected security flags
-        run_call = next(
-            c for c in docker.calls if c[:2] == ["docker", "run"]
-        )
+        run_call = next(c for c in docker.calls if c[:2] == ["docker", "run"])
         for flag in ("--read-only", "--cap-drop=ALL", "--network=none", "--pids-limit"):
             # `in` on a list is exact-match, so accept both `--pids-limit`
             # alone and `--pids-limit=256`.
-            assert flag in run_call or any(
-                f == flag or f.startswith(flag + "=") for f in run_call
-            )
+            assert flag in run_call or any(f == flag or f.startswith(flag + "=") for f in run_call)
         assert any(":/workspace:rw" in x for x in run_call)
         assert any(":/state:ro" in x for x in run_call)
         assert any(":/input:ro" in x for x in run_call)
@@ -236,6 +228,7 @@ def test_two_runner_handoff(
         # counts 1 token per 4 chars; we use a long-ish estimate so the
         # post-call audit (120 tokens) is within the default 50% drift.
         from pro.token_clamp import TokenClamp
+
         clamp = TokenClamp(budget=10000, output_dir=str(tmp_path / "output"))
         clamp.estimate("a" * 600)  # ~150 tokens; within drift of 120
         clamp.audit(120)  # within budget
@@ -268,7 +261,7 @@ def test_two_runner_handoff(
         # Runner-002 reads the manifest and the prior delta before doing its task
         runner_002_manifest = Manifest(os.path.join(paths["workspace"], "manifest.md"))
         assert runner_002_manifest.get_by_index(0)["STATUS"] == "COMPLETED"
-        with open(os.path.join(paths["output"], "delta.json"), "r", encoding="utf-8") as f:
+        with open(os.path.join(paths["output"], "delta.json"), encoding="utf-8") as f:
             prior_delta = json.load(f)
         assert prior_delta["task"] == "001"
 

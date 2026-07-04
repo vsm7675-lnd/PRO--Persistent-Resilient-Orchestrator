@@ -12,6 +12,7 @@ Two flavours of write:
 
 import os
 import tempfile
+
 from filelock import FileLock
 
 
@@ -51,17 +52,12 @@ def atomic_append(filepath: str, content: str) -> None:
     """
     if not content:
         return
-    with _lock_for(filepath):
-        # Create the file if it does not exist (open(..., 'ab') does that).
-        with open(filepath, "ab") as f:
-            f.write(content.encode("utf-8"))
+    # Create the file if it does not exist (open(..., 'ab') does that).
+    with _lock_for(filepath), open(filepath, "ab") as f:
+        f.write(content.encode("utf-8"))
 
 
 def safe_read(filepath: str) -> str:
     """Read filepath with shared filelock. Return content."""
-    with _lock_for(filepath):
-        with open(filepath, "r", encoding="utf-8") as f:
-            return f.read()
-
-
-
+    with _lock_for(filepath), open(filepath, encoding="utf-8") as f:
+        return f.read()

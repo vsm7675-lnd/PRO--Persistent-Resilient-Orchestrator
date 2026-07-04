@@ -1,11 +1,8 @@
 """SecurityProfile: derive hardened docker run flags from a SandboxConfig."""
 
 import os
-from typing import List, Optional, Tuple
 
 from pro.config import SandboxConfig
-
-
 
 # Hard-coded mandatory security flags. Every sandbox MUST carry these.
 # IMPORTANT: when the runner builds the argv, some flags are emitted as
@@ -14,13 +11,12 @@ from pro.config import SandboxConfig
 # in the produced argv. We accept BOTH the two-token form (`--network none`)
 # and the single-token `=` form (`--network=none`) as equivalent; the
 # runner currently emits the `=` form.
-_REQUIRED_FLAGS: List[tuple] = [
+_REQUIRED_FLAGS: list[tuple] = [
     ("--read-only",),
     ("--cap-drop=ALL",),
     ("--security-opt=no-new-privileges",),
     ("--network=none",),
 ]
-
 
 
 # Forbidden docker flags / argv tokens. We use a combination of
@@ -36,9 +32,9 @@ _FORBIDDEN_EXACT = {
     "--userns=host",
 }
 _FORBIDDEN_PREFIX = (
-    "--cap-add",          # any addition of capabilities is denied
-    "--device",           # no host device passthrough
-    "--volume",           # refuse the long form; only -v is allowed
+    "--cap-add",  # any addition of capabilities is denied
+    "--device",  # no host device passthrough
+    "--volume",  # refuse the long form; only -v is allowed
     "--privileged",
 )
 
@@ -58,8 +54,8 @@ class SecurityProfile:
 
     def __init__(
         self,
-        extra_required: Optional[List] = None,
-        base_dir: Optional[str] = None,
+        extra_required: list | None = None,
+        base_dir: str | None = None,
     ) -> None:
         """Optionally tighten the required-flag set beyond the defaults.
 
@@ -70,7 +66,7 @@ class SecurityProfile:
         `base_dir` is the project root used to resolve allowed host-path
         prefixes dynamically instead of at import time.
         """
-        self.required_flags: List[tuple] = list(_REQUIRED_FLAGS)
+        self.required_flags: list[tuple] = list(_REQUIRED_FLAGS)
         if extra_required:
             for item in extra_required:
                 if isinstance(item, str):
@@ -79,7 +75,6 @@ class SecurityProfile:
                     self.required_flags.append(tuple(item))
         self._base_dir = base_dir
 
-
     # The canonical (single source of truth) security flags. Every
     # security-relevant docker-run flag the runner applies is listed
     # here. Both `build_flags` (two-token form) and the merged `=`
@@ -87,7 +82,7 @@ class SecurityProfile:
     #
     # Order matters: `_canonical_argv()` preserves it so the resulting
     # argv is reproducible (and testable) across callers.
-    _CANONICAL_SECURITY_FLAGS: List[tuple] = [
+    _CANONICAL_SECURITY_FLAGS: list[tuple] = [
         ("--read-only",),
         ("--cap-drop=ALL",),
         ("--security-opt=no-new-privileges",),
@@ -97,7 +92,7 @@ class SecurityProfile:
         ("--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m"),
     ]
 
-    def canonical_security_argv(self, merged: bool = True) -> List[str]:
+    def canonical_security_argv(self, merged: bool = True) -> list[str]:
         """Return the canonical hardened-flag argv as a flat list.
 
         With `merged=True` (the default) the result is in the
@@ -111,7 +106,7 @@ class SecurityProfile:
         `build_flags` and `RunnerManager._security_flags` now delegate
         to here so the two paths can never drift.
         """
-        argv: List[str] = []
+        argv: list[str] = []
         for seq in self._CANONICAL_SECURITY_FLAGS:
             if merged and len(seq) == 2 and seq[0].startswith("-"):
                 argv.append(f"{seq[0]}={seq[1]}")
@@ -119,14 +114,14 @@ class SecurityProfile:
                 argv.extend(seq)
         return argv
 
-    def build_flags(self, config: SandboxConfig) -> List[str]:
+    def build_flags(self, config: SandboxConfig) -> list[str]:
         """Return the docker run flag list that the manager must apply for this sandbox.
 
         Resource limits (`--memory`, `--cpus`, `--stop-timeout`) are
         appended on top of the canonical security set so the SandboxConfig
         knobs are honoured.
         """
-        flags: List[str] = []
+        flags: list[str] = []
         # 1) Canonical hardened-security set (two-token form, for
         #    backwards-compat with the test suite that asserts on this).
         flags.extend(self.canonical_security_argv(merged=False))
@@ -139,7 +134,7 @@ class SecurityProfile:
             flags.extend(["--stop-timeout", str(int(config.timeout))])
         return flags
 
-    def validate(self, flags: List[str]) -> None:
+    def validate(self, flags: list[str]) -> None:
         """Raise if `flags` is missing any of the mandatory security flags.
 
         Each required flag is a tuple of one or more tokens that must
@@ -151,7 +146,7 @@ class SecurityProfile:
         consolidated to the `=` form to keep `docker run` argv
         round-trips simple.
         """
-        missing: List[tuple] = []
+        missing: list[tuple] = []
         for seq in self.required_flags:
             n = len(seq)
             # 1) Canonical sequence-as-tokens match.
@@ -166,26 +161,18 @@ class SecurityProfile:
             if n == 1 and "=" in seq[0]:
                 base = seq[0].split("=", 1)[0]
                 value = seq[0].split("=", 1)[1]
-                if any(
-                    flags[i] == base and flags[i + 1] == value
-                    for i in range(len(flags) - 1)
-                ):
+                if any(flags[i] == base and flags[i + 1] == value for i in range(len(flags) - 1)):
                     continue
             missing.append(seq)
         if missing:
-            raise ValueError(
-                f"docker run argv is missing required security flags: {missing!r}"
-            )
+            raise ValueError(f"docker run argv is missing required security flags: {missing!r}")
         for f in flags:
             reason = _is_forbidden(f)
             if reason:
-                raise ValueError(
-                    f"docker run argv contains forbidden flag {f!r} ({reason})"
-                )
-
+                raise ValueError(f"docker run argv contains forbidden flag {f!r} ({reason})")
 
     @property
-    def allowed_host_prefixes(self) -> Tuple[str, ...]:
+    def allowed_host_prefixes(self) -> tuple[str, ...]:
         """Return allowed host-path prefixes resolved against the project root.
 
         Computed dynamically so chdir() after import does not invalidate
@@ -202,6 +189,3 @@ class SecurityProfile:
 
 # A module-level default profile for callers that don't need to customise.
 DEFAULT = SecurityProfile()
-
-
-

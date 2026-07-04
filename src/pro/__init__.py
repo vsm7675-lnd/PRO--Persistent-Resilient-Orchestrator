@@ -14,11 +14,15 @@ package-load time would defeat the monkey-patch, so we use the
 PEP 562 module-level `__getattr__` to defer the import to first use.
 """
 
+from typing import Any
+
 # ---------------------------------------------------------------- version
 __version__ = "0.1.0"
 
 
 # ----------------------------------------------------------- configuration
+# -------------------------------------------------------------- checkpoints
+from pro.checkpoint import CheckpointError, CheckpointManager
 from pro.config import (
     LLMConfig,
     ProConfig,
@@ -27,27 +31,8 @@ from pro.config import (
     load_config,
 )
 
-# --------------------------------------------------------------- core types
-from pro.manifest import Manifest
-
-# ----------------------------------------------------------------- runner
-from pro.runner import RunnerError, RunnerManager
-
-# -------------------------------------------------------------- security
-from pro.security import DEFAULT as DEFAULT_SECURITY_PROFILE
-from pro.security import SecurityProfile
-
 # ---------------------------------------------------------- state + recovery
 from pro.database import SQLiteStateStore
-from pro.state_store import StateStore
-from pro.referee_recovery import HumanInterventionRequired, RefereeRecovery
-
-# --------------------------------------------------- exception + classifier
-from pro.exceptions import (
-    HUMAN_INTERVENTION_VERIFICATION,
-    CircuitBreaker,
-    ExceptionProtocol,
-)
 from pro.error_classifier import (
     NON_RETRYABLE,
     RETRYABLE,
@@ -55,34 +40,53 @@ from pro.error_classifier import (
     ErrorClassifier,
 )
 
-# -------------------------------------------------------------- checkpoints
-from pro.checkpoint import CheckpointError, CheckpointManager
+# --------------------------------------------------- exception + classifier
+from pro.exceptions import (
+    HUMAN_INTERVENTION_VERIFICATION,
+    CircuitBreaker,
+    ExceptionProtocol,
+)
+
+# --------------------------------------------------------------- core types
+from pro.manifest import Manifest
+from pro.referee_recovery import HumanInterventionRequired, RefereeRecovery
+
+# ----------------------------------------------------------------- runner
+from pro.runner import RunnerError, RunnerManager
 
 # --------------------------------------------------------------- secrets
-from pro.secrets import SecretsError, load as load_secret, scrub_dict
+from pro.secrets import SecretsError, scrub_dict
+from pro.secrets import load as load_secret
+
+# -------------------------------------------------------------- security
+from pro.security import DEFAULT as DEFAULT_SECURITY_PROFILE
+from pro.security import SecurityProfile
+from pro.state_store import StateStore
 
 # ----------------------------------------------------------------- cli (lazy)
 _cli_main = None
+
 
 def cli_main():
     """Lazy import wrapper so importing `pro` does not pull in argparse/asyncio."""
     global _cli_main
     if _cli_main is None:
         from pro.cli import main as _main
+
         _cli_main = _main
     return _cli_main
 
+
 # -------------------------------------------------------- process reaping
-from pro.reaper import ProcessReaper
-
-# -------------------------------------------------------------- telemetry
-from pro.telemetry import Telemetry, get_default, log_event
-
 # ----------------------------------------------------------------- atomic
-from pro.atomic_fs import atomic_append, atomic_write, safe_read
+from pro.atomic_fs import atomic_append, atomic_write, safe_read  # noqa: E402
 
 # ----------------------------------------------------------------- plan
-from pro.blueprint import Blueprint
+from pro.blueprint import Blueprint  # noqa: E402
+from pro.reaper import ProcessReaper  # noqa: E402
+
+# -------------------------------------------------------------- telemetry
+from pro.telemetry import Telemetry, get_default, log_event  # noqa: E402
 
 # ---------------------------------------------------------- lazy re-exports
 # These modules pull in heavy third-party packages. We expose them
@@ -97,10 +101,11 @@ _LAZY_EXPORTS = {
 }
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     """PEP 562 lazy attribute access for heavy/optional submodules."""
     if name in _LAZY_EXPORTS:
         import importlib
+
         mod_path, attr = _LAZY_EXPORTS[name]
         mod = importlib.import_module(mod_path)
         value = getattr(mod, attr)

@@ -10,7 +10,6 @@ import pytest
 from pro import cli
 from pro.cli import main
 
-
 # ---------------------------------------------------------------- helpers
 
 
@@ -42,12 +41,12 @@ def test_init_creates_correct_structure(tmp_path) -> None:
         assert os.path.isfile("manifest.md")
         assert os.path.isfile("pro.config.yaml")
 
-        with open("system_blueprint.md", "r", encoding="utf-8") as f:
+        with open("system_blueprint.md", encoding="utf-8") as f:
             bp = f.read()
         for key in ("version:", "project:", "checkpoint_policy:"):
             assert key in bp
 
-        with open("pro.config.yaml", "r", encoding="utf-8") as f:
+        with open("pro.config.yaml", encoding="utf-8") as f:
             cfg = f.read()
         for key in ("llm:", "sandbox:", "tokens:"):
             assert key in cfg
@@ -66,7 +65,7 @@ def test_init_is_idempotent(tmp_path) -> None:
         with open("manifest.md", "a", encoding="utf-8") as f:
             f.write("| 99 | extra | PENDING |  |  |\n")
         assert main(["init"]) == cli.EXIT_OK
-        with open("manifest.md", "r", encoding="utf-8") as f:
+        with open("manifest.md", encoding="utf-8") as f:
             after = f.read()
         assert "extra" in after
 
@@ -124,7 +123,7 @@ def test_stop_writes_flag(tmp_path) -> None:
         rc = main(["stop"])
         assert rc == cli.EXIT_OK
         assert os.path.isfile(os.path.join("state", "STOP"))
-        with open(os.path.join("state", "STOP"), "r", encoding="utf-8") as f:
+        with open(os.path.join("state", "STOP"), encoding="utf-8") as f:
             assert f.read().strip() == "STOP"
 
 

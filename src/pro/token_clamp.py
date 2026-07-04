@@ -1,12 +1,11 @@
 """TokenClamp: pre-flight + streaming + post-call token accounting."""
 
 import os
-from typing import Dict, Optional
+from typing import Any
 
 import tiktoken
 
 from pro.atomic_fs import atomic_append
-
 
 ESTIMATE = "ESTIMATE"
 STREAM = "STREAM"
@@ -17,9 +16,7 @@ class TokenBudgetExceeded(RuntimeError):
     """Raised when usage crosses the HARD threshold or drifts too far."""
 
     def __init__(self, used: int, limit: int, reason: str = "hard limit") -> None:
-        super().__init__(
-            f"Token budget exceeded: used {used} of {reason} {limit}"
-        )
+        super().__init__(f"Token budget exceeded: used {used} of {reason} {limit}")
         self.used = used
         self.limit = limit
         self.reason = reason
@@ -45,14 +42,14 @@ class TokenClamp:
     def __init__(
         self,
         budget: int,
-        thresholds: Optional[Dict[str, float]] = None,
+        thresholds: dict[str, float] | None = None,
         output_dir: str = "output",
         encoding_name: str = "cl100k_base",
         # How far the post-call audit may differ from our running counter
         # before we raise. 0.0 = strict; 0.5 = allow ±50% drift.
         audit_drift_tolerance: float = 0.5,
         # Inject a pre-built encoder (for tests / alternative tokenizers).
-        encoder=None,
+        encoder: Any = None,
     ) -> None:
         """Initialize a clamp with a total budget and per-tier thresholds."""
         if budget <= 0:
@@ -80,7 +77,6 @@ class TokenClamp:
         self._tier: str = ESTIMATE
         # Flush threshold in characters derived from stream_buffer_pct.
         self._buffer_flush_chars = max(1, int(self.budget * self.stream_buffer_pct))
-
 
     @property
     def used(self) -> int:

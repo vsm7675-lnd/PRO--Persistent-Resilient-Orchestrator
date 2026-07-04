@@ -4,12 +4,12 @@ import os
 import re
 import sqlite3
 import time
+import types
 import uuid
-from contextlib import contextmanager
-from typing import Any, List, Optional
+from contextlib import contextmanager, suppress
+from typing import Any
 
 from pro.state_store import StateStore
-
 
 # Match secret-named keys but ONLY when the name IS the secret (i.e. the
 # entire name, not a prefix). This avoids scrubbing innocent keys like
@@ -22,7 +22,6 @@ _SECRET_KEY_RE = re.compile(
 )
 # Use the same mask value as secrets.py for consistency.
 _MASK = "***"
-
 
 
 # Public columns on the `runner` table. The keys here are the *logical*
@@ -56,7 +55,6 @@ def _scrub(value: Any) -> Any:
     return value
 
 
-
 def _scrub_kwargs(kwargs: dict) -> dict:
     """Mask any kwargs whose key IS a secret (whole-name match). Values are also scrubbed."""
     out = {}
@@ -66,7 +64,6 @@ def _scrub_kwargs(kwargs: dict) -> dict:
         else:
             out[k] = _scrub(v)
     return out
-
 
 
 class SQLiteStateStore(StateStore):
@@ -140,7 +137,7 @@ class SQLiteStateStore(StateStore):
         )
         return sid
 
-    def update_runner(self, runner_id: str, **kwargs) -> None:
+    def update_runner(self, runner_id: str, **kwargs: Any) -> None:
         """Update a runner row; secret-like kwargs are scrubbed before persistence.
 
         Raises ValueError if any NON-secret kwarg is not a known column.
@@ -153,15 +150,12 @@ class SQLiteStateStore(StateStore):
         # First: split kwargs into (secret, non_secret). Secrets are
         # scrubbed and dropped; non-secrets are validated against the
         # known column map.
-        secret_kwargs = {k: v for k, v in kwargs.items() if _SECRET_KEY_RE.match(str(k))}
-        non_secret_kwargs = {
-            k: v for k, v in kwargs.items() if not _SECRET_KEY_RE.match(str(k))
-        }
+        non_secret_kwargs = {k: v for k, v in kwargs.items() if not _SECRET_KEY_RE.match(str(k))}
         # Recursively scrub values of the non-secret kwargs too (e.g. a
         # dict payload that happens to contain a token).
         clean_non_secret = _scrub(non_secret_kwargs)
-        columns: List[str] = []
-        values: List[Any] = []
+        columns: list[str] = []
+        values: list[Any] = []
         for k, v in clean_non_secret.items():
             col = _RUNNER_COLUMN_MAP.get(k) or _RUNNER_COLUMN_MAP.get(k.lower())
             if col is None:
@@ -180,7 +174,7 @@ class SQLiteStateStore(StateStore):
             values,
         )
 
-    def update_session(self, session_id: str, **kwargs) -> None:
+    def update_session(self, session_id: str, **kwargs: Any) -> None:
         """Update a session row; secret-like kwargs are scrubbed.
 
         Only the 'status' column is currently mutable.
@@ -189,8 +183,8 @@ class SQLiteStateStore(StateStore):
             return
         clean = _scrub(kwargs)
         allowed = {"status": "status"}
-        columns: List[str] = []
-        values: List[Any] = []
+        columns: list[str] = []
+        values: list[Any] = []
         for k, v in clean.items():
             col = allowed.get(k)
             if col is None:
@@ -253,10 +247,10 @@ class SQLiteStateStore(StateStore):
         index: int,
         status: str = "PENDING",
         token_usage: int = 0,
-        pid: Optional[int] = None,
-        container_id: Optional[str] = None,
-        started: Optional[float] = None,
-        ended: Optional[float] = None,
+        pid: int | None = None,
+        container_id: str | None = None,
+        started: float | None = None,
+        ended: float | None = None,
     ) -> str:
         """Insert a new runner row and return its id."""
         rid = uuid.uuid4().hex
@@ -297,28 +291,25 @@ class SQLiteStateStore(StateStore):
         if self._closed:
             return
         self._closed = True
-        try:
+        with suppress(Exception):
             self._conn.commit()
-        except Exception:
-            pass
-        try:
+        with suppress(Exception):
             self._conn.close()
-        except Exception:
-            pass
 
     # Context-manager support so callers don't leak file descriptors.
     def __enter__(self) -> "SQLiteStateStore":
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> None:
         if exc_type is None:
-            try:
+            with suppress(Exception):
                 self._conn.commit()
-            except Exception:
-                pass
         else:
-            try:
+            with suppress(Exception):
                 self._conn.rollback()
-            except Exception:
-                pass
         self.close()

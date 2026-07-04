@@ -1,7 +1,5 @@
 """Read-only Blueprint loaded from a system_blueprint.md with YAML frontmatter."""
 
-from typing import List, Dict
-
 import yaml
 
 from pro.atomic_fs import safe_read
@@ -27,14 +25,11 @@ class Blueprint:
             raise ValueError(f"Blueprint file {path!r} frontmatter is not a mapping")
         for field in ("version", "project", "checkpoint_policy"):
             if field not in data:
-                raise ValueError(
-                    f"Blueprint file {path!r} is missing required field {field!r}"
-                )
+                raise ValueError(f"Blueprint file {path!r} is missing required field {field!r}")
         cp = data.get("checkpoint_policy")
         if not isinstance(cp, dict) or "mode" not in cp:
             raise ValueError(
-                f"Blueprint file {path!r} is missing required field "
-                f"'checkpoint_policy.mode'"
+                f"Blueprint file {path!r} is missing required field 'checkpoint_policy.mode'"
             )
         self._data = data
 
@@ -42,21 +37,21 @@ class Blueprint:
         """Return the project objective string."""
         return str(self._data.get("objective", ""))
 
-    def boundaries(self) -> List[str]:
+    def boundaries(self) -> list[str]:
         """Return the project boundaries as a list of strings."""
         b = self._data.get("boundaries", [])
         if b is None:
             return []
         return [str(x) for x in b]
 
-    def exception_protocol(self) -> Dict:
+    def exception_protocol(self) -> dict:
         """Return the exception protocol mapping (may be empty)."""
         ep = self._data.get("exception_protocol", {})
         if ep is None:
             return {}
         return dict(ep)
 
-    def checkpoint_policy(self) -> Dict:
+    def checkpoint_policy(self) -> dict:
         """Return the checkpoint policy mapping."""
         return dict(self._data.get("checkpoint_policy", {}))
 

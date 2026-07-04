@@ -1,18 +1,15 @@
 """Tests for pro.runner. Mocks asyncio.create_subprocess_exec — no real docker calls."""
 
 import asyncio
-import os
 import sys
-from typing import List
 
 import pytest
-
 
 # --- fake subprocess machinery --------------------------------------------
 
 
 class _FakeProc:
-    def __init__(self, args: List[str], rc: int, stdout: str = "", stderr: str = "") -> None:
+    def __init__(self, args: list[str], rc: int, stdout: str = "", stderr: str = "") -> None:
         self.args = args
         self._rc = rc
         self._stdout = stdout.encode("utf-8")
@@ -34,7 +31,7 @@ class _SubprocessRecorder:
     """Records every asyncio.create_subprocess_exec call and serves canned responses."""
 
     def __init__(self) -> None:
-        self.calls: List[List[str]] = []
+        self.calls: list[list[str]] = []
         # responses is consumed in order; each entry is (rc, stdout, stderr)
         self.responses: list = []
         # short-circuit for `docker inspect` queries
@@ -69,11 +66,12 @@ def recorder(monkeypatch) -> _SubprocessRecorder:
 
     # Patch the module under test
     from pro import runner as runner_mod
+
     monkeypatch.setattr(runner_mod.asyncio, "create_subprocess_exec", _patched)
     return rec
 
 
-def _find_call(rec: _SubprocessRecorder, *needle: str) -> List[str]:
+def _find_call(rec: _SubprocessRecorder, *needle: str) -> list[str]:
     for call in rec.calls:
         if all(n in call for n in needle):
             return call
@@ -115,7 +113,6 @@ def test_spawn_returns_runner_id_and_uses_async(recorder: _SubprocessRecorder) -
     assert "--network=none" in call
     # `--pids-limit` is emitted as `--pids-limit=256` (one token).
     assert any(f.startswith("--pids-limit") for f in call)
-
 
     # Memory and cpus passed through
     assert "--memory" in call and "256m" in call
@@ -177,9 +174,7 @@ def test_is_alive_uses_docker_inspect(recorder: _SubprocessRecorder) -> None:
 
     recorder.queue(rc=0, stdout="cid\n")
     mgr = RunnerManager()
-    rid = asyncio.run(
-        mgr.spawn("alpine:3", ["true"], {}, {}, {})
-    )
+    rid = asyncio.run(mgr.spawn("alpine:3", ["true"], {}, {}, {}))
     recorder.inspect_running = True
     assert asyncio.run(mgr.is_alive(rid)) is True
     recorder.inspect_running = False
@@ -238,8 +233,10 @@ def test_unknown_runner_get_logs_raises(recorder: _SubprocessRecorder) -> None:
 def test_no_blocking_subprocess_import(monkeypatch) -> None:
     """`subprocess.run` must not be called from runner.py — only asyncio is used."""
     from pro import runner as runner_mod
+
     # Sanity: the module does not import or call subprocess.run / subprocess.Popen
-    src = open(runner_mod.__file__, "r", encoding="utf-8").read()
+    with open(runner_mod.__file__, encoding="utf-8") as f:
+        src = f.read()
     assert "subprocess.run" not in src
     assert "subprocess.Popen" not in src
     assert "asyncio.create_subprocess_exec" in src
@@ -254,9 +251,7 @@ def test_spawn_passes_container_name(recorder: _SubprocessRecorder) -> None:
 
     recorder.queue(rc=0, stdout="cid0001\n")
     mgr = RunnerManager()
-    rid = asyncio.run(
-        mgr.spawn("alpine:3", ["true"], {}, {}, {})
-    )
+    rid = asyncio.run(mgr.spawn("alpine:3", ["true"], {}, {}, {}))
     call = next(c for c in recorder.calls if c[:2] == ["docker", "run"])
     assert "--name" in call
     name_idx = call.index("--name")
@@ -353,16 +348,13 @@ def test_spawn_rejects_windows_system32_subdir(tmp_path) -> None:
         RunnerManager(workspace_dir="C:\\Windows\\System32\\evil")
 
 
-
 def test_spawn_rejects_nul_in_env(recorder: _SubprocessRecorder) -> None:
     """An env value containing a NUL byte must be rejected at spawn time."""
     from pro.runner import RunnerError, RunnerManager
 
     mgr = RunnerManager()
     with pytest.raises(RunnerError):
-        asyncio.run(
-            mgr.spawn("alpine:3", ["true"], env={"BAD": "value\x00with-nul"}, limits={})
-        )
+        asyncio.run(mgr.spawn("alpine:3", ["true"], env={"BAD": "value\x00with-nul"}, limits={}))
 
 
 def test_spawn_rejects_dash_prefixed_env_value(recorder: _SubprocessRecorder) -> None:
@@ -371,9 +363,7 @@ def test_spawn_rejects_dash_prefixed_env_value(recorder: _SubprocessRecorder) ->
 
     mgr = RunnerManager()
     with pytest.raises(RunnerError):
-        asyncio.run(
-            mgr.spawn("alpine:3", ["true"], env={"BAD": "--privileged"}, limits={})
-        )
+        asyncio.run(mgr.spawn("alpine:3", ["true"], env={"BAD": "--privileged"}, limits={}))
 
 
 def test_runner_manager_async_context_manager(recorder: _SubprocessRecorder) -> None:
@@ -385,8 +375,8 @@ def test_runner_manager_async_context_manager(recorder: _SubprocessRecorder) -> 
     #   2. kill (during aclose)
     #   3. wait (during aclose)
     recorder.queue(rc=0, stdout="cidctx\n")  # spawn
-    recorder.queue(rc=0)                          # docker kill
-    recorder.queue(rc=0)                          # docker wait
+    recorder.queue(rc=0)  # docker kill
+    recorder.queue(rc=0)  # docker wait
 
     async def _go():
         async with RunnerManager() as mgr:
@@ -403,7 +393,7 @@ def test_wait_returns_exit_code(recorder: _SubprocessRecorder) -> None:
     from pro.runner import RunnerManager
 
     recorder.queue(rc=0, stdout="cidwait\n")  # spawn
-    recorder.queue(rc=0, stdout="42\n")         # docker wait
+    recorder.queue(rc=0, stdout="42\n")  # docker wait
     mgr = RunnerManager()
     rid = asyncio.run(mgr.spawn("alpine:3", ["false"], {}, {}, {}))
     exit_code = asyncio.run(mgr.wait(rid))
@@ -416,7 +406,7 @@ def test_get_exit_code_returns_int(recorder: _SubprocessRecorder) -> None:
     """get_exit_code() must call docker inspect and parse the exit code."""
     from pro.runner import RunnerManager
 
-    recorder.queue(rc=0, stdout="cidexit\n")   # spawn
+    recorder.queue(rc=0, stdout="cidexit\n")  # spawn
     mgr = RunnerManager()
     rid = asyncio.run(mgr.spawn("alpine:3", ["sh"], {}, {}, {}))
     # Set inspect_running=False so the fixture yields a non-zero exit code.
@@ -443,6 +433,3 @@ def test_get_exit_code_unknown_runner_raises(recorder: _SubprocessRecorder) -> N
     mgr = RunnerManager()
     with pytest.raises(RunnerError):
         asyncio.run(mgr.get_exit_code("nope"))
-
-
-

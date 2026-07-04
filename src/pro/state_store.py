@@ -1,6 +1,7 @@
 """Abstract state store interface for sessions and runners."""
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 
 class StateStore(ABC):
@@ -11,7 +12,7 @@ class StateStore(ABC):
         """Create a new session for the given manifest path and return its id."""
 
     @abstractmethod
-    def update_runner(self, runner_id: str, **kwargs) -> None:
+    def update_runner(self, runner_id: str, **kwargs: Any) -> None:
         """Update fields on an existing runner. Secret-like values must be scrubbed."""
 
     @abstractmethod
@@ -23,5 +24,5 @@ class StateStore(ABC):
         """Return a list of plain dicts describing runners for the session."""
 
     @abstractmethod
-    def update_session(self, session_id: str, **kwargs) -> None:
+    def update_session(self, session_id: str, **kwargs: Any) -> None:
         """Update fields on an existing session."""

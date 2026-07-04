@@ -1,14 +1,12 @@
 """Tests for pro.reaper.ProcessReaper. psutil is mocked — no real processes."""
 
 import logging
-from typing import List
 from unittest.mock import MagicMock
 
 import psutil
 import pytest
 
 from pro.reaper import ProcessReaper
-
 
 # --- fake psutil process ---------------------------------------------------
 
@@ -22,8 +20,8 @@ class _FakeProc:
         self._running = running
         self.terminated = 0
         self.killed = 0
-        self.terminate_calls: List[int] = []
-        self.kill_calls: List[int] = []
+        self.terminate_calls: list[int] = []
+        self.kill_calls: list[int] = []
 
     def ppid(self) -> int:
         return self._ppid
@@ -35,7 +33,7 @@ class _FakeProc:
     def status(self) -> str:
         return psutil.STATUS_RUNNING if self._running else psutil.STATUS_ZOMBIE
 
-    def cmdline(self) -> List[str]:
+    def cmdline(self) -> list[str]:
         return ["docker", "run", "--name", f"pro-runner-{self.pid}"]
 
     def name(self) -> str:
@@ -55,11 +53,10 @@ class _FakeProc:
         self._running = False
 
 
-
 @pytest.fixture
 def fake_process_iter(monkeypatch):
     """Patch psutil.process_iter to return the supplied processes."""
-    procs: List[_FakeProc] = []
+    procs: list[_FakeProc] = []
 
     def _iter(attrs=None):
         return iter(procs)
@@ -86,12 +83,11 @@ def test_reap_all_targets_orphans(fake_process_iter, caplog) -> None:
     # correctly classified as orphans. 1003's parent (500) exists and
     # is running, so it's NOT orphan.
     parent_500 = _FakeProc(pid=500, ppid=1, running=True)
-    orphan = _FakeProc(pid=1001, ppid=42)               # parent 42 missing
-    orphan2 = _FakeProc(pid=1002, ppid=77)              # parent 77 missing
-    active = _FakeProc(pid=1003, ppid=500)              # NOT reaped
+    orphan = _FakeProc(pid=1001, ppid=42)  # parent 42 missing
+    orphan2 = _FakeProc(pid=1002, ppid=77)  # parent 77 missing
+    active = _FakeProc(pid=1003, ppid=500)  # NOT reaped
 
     fake_process_iter.extend([parent_500, orphan, orphan2, active])
-
 
     reaper = ProcessReaper(known_runner_pids=set(), escalation_timeout=0.0)
 
@@ -104,7 +100,6 @@ def test_reap_all_targets_orphans(fake_process_iter, caplog) -> None:
     assert active.terminated == 0
     # The reaper logged its actions
     assert any("SIGTERM" in rec.message for rec in caplog.records)
-
 
 
 def test_reap_runner_targets_specific_pid(fake_process_iter, caplog) -> None:
@@ -124,7 +119,6 @@ def test_reap_runner_targets_specific_pid(fake_process_iter, caplog) -> None:
     assert p.killed == 0
 
 
-
 def test_reap_runner_returns_false_for_missing_pid(fake_process_iter) -> None:
     """reap_runner() must return False (not raise) if the pid is gone."""
     reaper = ProcessReaper(escalation_timeout=0.0)
@@ -138,9 +132,7 @@ def test_reap_runner_returns_false_for_invalid_pid(fake_process_iter) -> None:
     assert reaper.reap_runner(999_999) is False
 
 
-def test_sigkill_escalation_when_sigterm_does_not_kill(
-    fake_process_iter, monkeypatch
-) -> None:
+def test_sigkill_escalation_when_sigterm_does_not_kill(fake_process_iter, monkeypatch) -> None:
     """If SIGTERM doesn't take effect within the timeout, SIGKILL must follow."""
     # ppid=42 is missing from the procs list, so the parent-lookup
     # raises NoSuchProcess → 1234 is correctly classified as orphan.
@@ -170,9 +162,7 @@ def test_known_runner_pids_are_not_reaped(fake_process_iter) -> None:
     assert tracked.terminated == 0
 
 
-def test_reap_handles_vanished_processes_gracefully(
-    fake_process_iter, monkeypatch
-) -> None:
+def test_reap_handles_vanished_processes_gracefully(fake_process_iter, monkeypatch) -> None:
     """If a process disappears between iteration and termination, skip it."""
     # We use a plain MagicMock (no `spec=psutil.Process` — psutil.Process
     # is a C-extension class and its method surface is incomplete for spec).
@@ -187,6 +177,3 @@ def test_reap_handles_vanished_processes_gracefully(
     reaper = ProcessReaper(escalation_timeout=0.0)
     killed = reaper.reap_all()
     assert killed == []  # The vanishing process is not counted
-
-
-

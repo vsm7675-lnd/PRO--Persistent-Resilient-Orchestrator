@@ -46,7 +46,16 @@ def test_list_runners_returns_plain_dicts(tmp_path):
         assert rid_a in ids and rid_b in ids
         for r in runners:
             assert isinstance(r, dict)
-            assert {"id", "session_id", "index", "status", "token_usage", "pid", "started", "ended"} <= set(r.keys())
+            assert {
+                "id",
+                "session_id",
+                "index",
+                "status",
+                "token_usage",
+                "pid",
+                "started",
+                "ended",
+            } <= set(r.keys())
             assert r["session_id"] == sid
         # Ordered by index
         assert runners[0]["index"] == 0

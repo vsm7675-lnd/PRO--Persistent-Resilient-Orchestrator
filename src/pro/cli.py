@@ -16,17 +16,17 @@ Stdlib argparse only (no click, no typer).
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import shutil
 import signal
 import sys
 import time
-from typing import List, Optional
+import types
 
 from pro.atomic_fs import atomic_write
 from pro.referee_recovery import HumanInterventionRequired
-
 
 # Exit codes
 EXIT_OK = 0
@@ -100,7 +100,7 @@ CONFIG_TEMPLATE = (
 _shutdown_requested = False
 
 
-def _handle_signal(signum: int, _frame) -> None:
+def _handle_signal(signum: int, _frame: types.FrameType | None) -> None:
     global _shutdown_requested
     _shutdown_requested = True
 
@@ -134,16 +134,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--state-dir", default=DEFAULT_STATE_DIR, help="Directory the STOP flag lives in."
     )
 
-    p_resume = sub.add_parser("resume", help="Load the last session and continue from a checkpoint.")
-    p_resume.add_argument(
-        "--pidfile", default=DEFAULT_PIDFILE, help="Path to the referee pidfile."
+    p_resume = sub.add_parser(
+        "resume", help="Load the last session and continue from a checkpoint."
     )
-    p_resume.add_argument(
-        "--manifest", default=DEFAULT_MANIFEST, help="Path to manifest.md."
-    )
-    p_resume.add_argument(
-        "--db", default=DEFAULT_DB, help="Path to the SQLite state store."
-    )
+    p_resume.add_argument("--pidfile", default=DEFAULT_PIDFILE, help="Path to the referee pidfile.")
+    p_resume.add_argument("--manifest", default=DEFAULT_MANIFEST, help="Path to manifest.md.")
+    p_resume.add_argument("--db", default=DEFAULT_DB, help="Path to the SQLite state store.")
     p_resume.add_argument(
         "--checkpoint",
         default=None,
@@ -215,17 +211,17 @@ async def _run_dry(manifest_path: str) -> int:
 
 async def _run_real(manifest_path: str) -> int:
     """Real-run path: instantiate a referee, iterate manifest rows."""
-    from pro.manifest import Manifest
-    from pro.referee_recovery import RefereeRecovery
-    from pro.database import SQLiteStateStore
-    from pro.runner import RunnerManager, RunnerError
-    from pro.checkpoint import CheckpointManager
-    from pro.exceptions import ExceptionProtocol
-    from pro.telemetry import Telemetry
-    from pro.reaper import ProcessReaper
     from pro.blueprint import Blueprint
+    from pro.checkpoint import CheckpointManager
     from pro.config import load_config
-    from pro.token_clamp import TokenClamp, TokenBudgetExceeded
+    from pro.database import SQLiteStateStore
+    from pro.exceptions import ExceptionProtocol
+    from pro.manifest import Manifest
+    from pro.reaper import ProcessReaper
+    from pro.referee_recovery import RefereeRecovery
+    from pro.runner import RunnerError, RunnerManager
+    from pro.telemetry import Telemetry
+    from pro.token_clamp import TokenBudgetExceeded, TokenClamp
 
     if not os.path.isfile(manifest_path):
         print(f"manifest not found: {manifest_path}", file=sys.stderr)
@@ -287,6 +283,9 @@ async def _run_real(manifest_path: str) -> int:
         except Exception as e:
             print(f"warning: could not load config: {e}", file=sys.stderr)
 
+    # Telemetry must exist before any subsystem that may need to log warnings.
+    telemetry = Telemetry()
+
     # Wire token clamp if the config provides a budget.
     clamp = None
     if config and getattr(config, "tokens", None):
@@ -302,7 +301,7 @@ async def _run_real(manifest_path: str) -> int:
         except Exception as e:
             telemetry.log_event("WARNING", "referee.token_clamp_init", {"error": str(e)})
 
-    # Initialize subsystems.
+    # Initialize remaining subsystems.
     mgr = RunnerManager(
         workspace_dir=os.path.join(project_root, "workspace"),
         state_dir=os.path.join(project_root, "state"),
@@ -315,15 +314,12 @@ async def _run_real(manifest_path: str) -> int:
         checkpoint_manager=ck_mgr,
         workspace_dir=os.path.join(project_root, "workspace"),
     )
-    telemetry = Telemetry()
     reaper = ProcessReaper()
 
     try:
         # Clean up any orphan docker processes from prior crashed sessions.
-        try:
+        with contextlib.suppress(Exception):
             reaper.reap_all()
-        except Exception:
-            pass
 
         manifest = Manifest(manifest_path)
         start_index = state.get("next_index") or 0
@@ -353,9 +349,7 @@ async def _run_real(manifest_path: str) -> int:
         for i in range(start_index, len(manifest.rows)):
             # Graceful shutdown checks.
             if _shutdown_requested:
-                telemetry.log_event(
-                    "INFO", "referee.shutdown", {"index": i, "reason": "signal"}
-                )
+                telemetry.log_event("INFO", "referee.shutdown", {"index": i, "reason": "signal"})
                 return EXIT_ERROR
 
             if _stop_flag_exists():
@@ -369,9 +363,7 @@ async def _run_real(manifest_path: str) -> int:
 
             # Circuit-breaker guard.
             if protocol.breaker.is_open(i):
-                telemetry.log_event(
-                    "ERROR", "referee.breaker_open", {"index": i}
-                )
+                telemetry.log_event("ERROR", "referee.breaker_open", {"index": i})
                 return EXIT_ERROR
 
             description = row.get("DESCRIPTION", "true")
@@ -403,8 +395,11 @@ async def _run_real(manifest_path: str) -> int:
             runner_id = None
             rid = None
             existing = [
-                r for r in store.list_runners(sid)
-                if r["index"] == i and r.get("container_id") and r["status"] in ("EXECUTING", "RUNNING")
+                r
+                for r in store.list_runners(sid)
+                if r["index"] == i
+                and r.get("container_id")
+                and r["status"] in ("EXECUTING", "RUNNING")
             ]
             for row in existing:
                 try:
@@ -412,7 +407,9 @@ async def _run_real(manifest_path: str) -> int:
                     runner_id = candidate
                     rid = row["id"]
                     telemetry.log_event(
-                        "INFO", "referee.reattach", {"index": i, "container_id": row["container_id"]}
+                        "INFO",
+                        "referee.reattach",
+                        {"index": i, "container_id": row["container_id"]},
                     )
                     break
                 except RunnerError:
@@ -421,9 +418,7 @@ async def _run_real(manifest_path: str) -> int:
             if runner_id is None:
                 # No live container to re-attach; spawn a fresh one.
                 with store.transaction():
-                    rid = store.add_runner(
-                        sid, index=i, status="EXECUTING", started=time.time()
-                    )
+                    rid = store.add_runner(sid, index=i, status="EXECUTING", started=time.time())
 
                 try:
                     runner_id = await mgr.spawn(
@@ -466,18 +461,15 @@ async def _run_real(manifest_path: str) -> int:
 
             # Gather exit code and logs.
             exit_code = -1
-            try:
+            with contextlib.suppress(RunnerError):
                 exit_code = await mgr.wait(runner_id)
-            except RunnerError:
-                pass
 
             stdout = ""
             stderr = ""
-            try:
+            with contextlib.suppress(RunnerError):
                 stdout, stderr = await mgr.get_logs(runner_id)
-            except RunnerError:
-                pass
 
+            assert rid is not None
             with store.transaction():
                 store.update_runner(
                     rid,
@@ -488,9 +480,7 @@ async def _run_real(manifest_path: str) -> int:
             if exit_code == 0:
                 # Success path.
                 try:
-                    manifest.update_status(
-                        i, "COMPLETED", runner=runner_id, verification="ok"
-                    )
+                    manifest.update_status(i, "COMPLETED", runner=runner_id, verification="ok")
                 except Exception as e:
                     telemetry.log_event(
                         "WARNING",
@@ -501,10 +491,7 @@ async def _run_real(manifest_path: str) -> int:
                 protocol.breaker.reset(i)
 
                 # Checkpoint if the blueprint requests per-step mode.
-                if (
-                    blueprint
-                    and blueprint.checkpoint_policy().get("mode") == "per-step"
-                ):
+                if blueprint and blueprint.checkpoint_policy().get("mode") == "per-step":
                     ws_dir = os.path.join(project_root, "workspace")
                     if os.path.isdir(ws_dir):
                         try:
@@ -544,9 +531,7 @@ async def _run_real(manifest_path: str) -> int:
                     manifest,
                 )
                 if protocol.breaker.is_open(i):
-                    telemetry.log_event(
-                        "ERROR", "referee.halt", {"index": i}
-                    )
+                    telemetry.log_event("ERROR", "referee.halt", {"index": i})
                     return EXIT_HUMAN_STOP
 
         # All rows processed (or none were pending).
@@ -572,14 +557,10 @@ async def _run_real(manifest_path: str) -> int:
         except Exception:
             pass
         store.close()
-        try:
+        with contextlib.suppress(Exception):
             await mgr.aclose()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(DEFAULT_PIDFILE)
-        except OSError:
-            pass
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -694,7 +675,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------- main
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Parse argv, dispatch to the right command, return the exit code."""
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -719,6 +700,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as e:  # pragma: no cover - last-ditch safety net
         msg = str(e)
         from pro.secrets import mask
+
         safe_msg = mask(msg)
         print(f"error: {safe_msg}", file=sys.stderr)
         return EXIT_ERROR

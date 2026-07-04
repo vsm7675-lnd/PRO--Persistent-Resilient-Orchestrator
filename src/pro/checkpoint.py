@@ -3,10 +3,9 @@
 import hashlib
 import json
 import os
-import posixpath
 import shutil
 import time
-from typing import Dict, List
+from collections.abc import Iterator
 
 
 class CheckpointError(RuntimeError):
@@ -26,7 +25,7 @@ def _sha256_of_file(path: str) -> str:
     return h.hexdigest()
 
 
-def _walk_files(root: str):
+def _walk_files(root: str) -> Iterator[tuple[str, str]]:
     """Yield (abs_path, rel_path) for every regular file under root.
 
     Symlinks are NOT followed: a symlink under `source_dir` will be recorded
@@ -47,9 +46,9 @@ def _walk_files(root: str):
             yield abs_path, rel_path
 
 
-def _build_manifest(root: str) -> Dict[str, str]:
+def _build_manifest(root: str) -> dict[str, str]:
     """Walk root and return {rel_path: sha256} for every regular file."""
-    manifest: Dict[str, str] = {}
+    manifest: dict[str, str] = {}
     for abs_path, rel_path in _walk_files(root):
         manifest[rel_path] = _sha256_of_file(abs_path)
     return manifest
@@ -94,6 +93,7 @@ class CheckpointManager:
         # the existence check and the copytree/write.
         lock_path = os.path.join(self.checkpoints_root, ".create.lock")
         from pro.atomic_fs import _lock_for
+
         with _lock_for(lock_path):
             if os.path.exists(ck_dir):
                 raise CheckpointError(f"checkpoint {label!r} already exists at {ck_dir}")
@@ -129,7 +129,7 @@ class CheckpointManager:
         manifest_path = os.path.join(self._checkpoint_dir(label), "manifest.json")
         if not os.path.isfile(manifest_path):
             raise CheckpointError(f"checkpoint {label!r} does not exist")
-        with open(manifest_path, "r", encoding="utf-8") as f:
+        with open(manifest_path, encoding="utf-8") as f:
             return json.load(f)
 
     def verify(self, label: str) -> bool:
@@ -141,7 +141,7 @@ class CheckpointManager:
         files_dir = os.path.join(self._checkpoint_dir(label), "files")
         if not os.path.isdir(files_dir):
             return False
-        expected: Dict[str, str] = record.get("files", {})
+        expected: dict[str, str] = record.get("files", {})
         for rel_path, expected_hash in expected.items():
             abs_path = os.path.join(files_dir, rel_path)
             # Symlinks are forbidden in the snapshot, but a defensive
@@ -152,9 +152,7 @@ class CheckpointManager:
                 return False
         # No extra files slipped in that aren't in the manifest
         actual = {rel: _sha256_of_file(p) for p, rel in _walk_files(files_dir)}
-        if set(actual.keys()) != set(expected.keys()):
-            return False
-        return True
+        return set(actual.keys()) == set(expected.keys())
 
     def restore(self, label: str, target_dir: str) -> None:
         """Restore the checkpoint into target_dir after verifying integrity."""
@@ -167,32 +165,26 @@ class CheckpointManager:
         # Defensive: refuse to follow a symlink so we don't destroy
         # an unintended host directory.
         if os.path.islink(target_dir):
-            raise CheckpointError(
-                f"refusing to restore into symlink {target_dir!r}"
-            )
+            raise CheckpointError(f"refusing to restore into symlink {target_dir!r}")
         if os.path.isdir(target_dir):
             shutil.rmtree(target_dir)
         os.makedirs(target_dir, exist_ok=True)
         for dirpath, _dirs, filenames in os.walk(ck_files, followlinks=False):
             rel_dir = os.path.relpath(dirpath, ck_files)
-            dest_dir = (
-                os.path.join(target_dir, rel_dir) if rel_dir != "." else target_dir
-            )
+            dest_dir = os.path.join(target_dir, rel_dir) if rel_dir != "." else target_dir
             os.makedirs(dest_dir, exist_ok=True)
             for name in filenames:
                 src = os.path.join(dirpath, name)
                 # Defensive: never follow a symlink that may have been
                 # planted into the snapshot post-verify.
                 if os.path.islink(src):
-                    raise CheckpointError(
-                        f"refusing to follow symlink {src!r} during restore"
-                    )
+                    raise CheckpointError(f"refusing to follow symlink {src!r} during restore")
                 dst = os.path.join(dest_dir, name)
                 shutil.copy2(src, dst)
 
-    def list(self) -> List[dict]:
+    def list(self) -> list[dict]:
         """Return one summary dict per available checkpoint, newest first."""
-        out: List[dict] = []
+        out: list[dict] = []
         if not os.path.isdir(self.checkpoints_root):
             return out
         for entry in sorted(os.listdir(self.checkpoints_root)):
@@ -201,7 +193,7 @@ class CheckpointManager:
             if not os.path.isfile(manifest_path):
                 continue
             try:
-                with open(manifest_path, "r", encoding="utf-8") as f:
+                with open(manifest_path, encoding="utf-8") as f:
                     record = json.load(f)
             except (OSError, json.JSONDecodeError):
                 continue

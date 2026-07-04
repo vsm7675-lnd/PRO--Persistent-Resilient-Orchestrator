@@ -56,6 +56,7 @@ dev = [
     "ruff>=0.1",
     "mypy>=1.7",
     "types-PyYAML",
+    "types-psutil",
 ]
 # `docs` extra is reserved for future Sphinx builds.
 # Currently docs/ contains Markdown only; no build dependencies required.

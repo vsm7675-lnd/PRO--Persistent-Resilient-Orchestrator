@@ -2,7 +2,9 @@
 
 import os
 import threading
+
 import pytest
+
 from pro.atomic_fs import atomic_write, safe_read
 
 

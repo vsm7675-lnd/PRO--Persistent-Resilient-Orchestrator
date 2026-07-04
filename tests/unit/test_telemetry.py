@@ -1,16 +1,15 @@
 """Tests for pro.telemetry. Stdlib logging + json only."""
 
 import json
-import os
 
 import pytest
 
-from pro.telemetry import Telemetry, log_event
+from pro.telemetry import Telemetry
 
 
 def _read_jsonl(path: str) -> list:
     """Parse a JSONL file and return a list of dicts (one per line)."""
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -95,7 +94,7 @@ def test_file_is_jsonl_parseable_by_jsonl_loads(tmp_path) -> None:
         log.log_event("INFO", "tick", {"i": i})
     path = tmp_path / "session.jsonl"
     # Open the file and parse each non-empty line independently
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         lines = [line for line in f.read().splitlines() if line]
     assert len(lines) == 5
     parsed = [json.loads(line) for line in lines]

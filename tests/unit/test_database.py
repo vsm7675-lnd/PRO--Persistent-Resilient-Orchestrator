@@ -61,7 +61,6 @@ def test_secret_scrubbing_on_update(tmp_path):
             client_secret="shhh",
         )
 
-
         # Flush so the new raw connection can see the row.
         store.commit()
         # Read directly from sqlite to confirm raw values are NOT on disk.
@@ -81,7 +80,7 @@ def test_secret_scrubbing_on_update(tmp_path):
 
     # Now verify scrubbing at the helper level too — secret values must be masked
     # before they ever reach the DB, including nested dicts and list values.
-    from pro.database import _scrub, _scrub_kwargs, _MASK
+    from pro.database import _MASK, _scrub, _scrub_kwargs
 
     scrubbed_kwargs = _scrub_kwargs(
         {

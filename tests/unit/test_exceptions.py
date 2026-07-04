@@ -4,9 +4,8 @@ import os
 
 import pytest
 
-from pro.exceptions import HUMAN_INTERVENTION_VERIFICATION, ExceptionProtocol
 from pro.error_classifier import ErrorClassifier
-
+from pro.exceptions import HUMAN_INTERVENTION_VERIFICATION, ExceptionProtocol
 
 SAMPLE_MANIFEST = (
     "---\n"
@@ -34,9 +33,7 @@ def manifest_path(tmp_path):
     return p
 
 
-def test_three_retryable_failures_open_circuit(
-    manifest_path, tmp_path
-) -> None:
+def test_three_retryable_failures_open_circuit(manifest_path, tmp_path) -> None:
     """Three RETRYABLE failures on the same index must open the breaker."""
     from pro.exceptions import CircuitBreaker
     from pro.manifest import Manifest
@@ -134,8 +131,8 @@ def test_unknown_defaults_to_non_retryable(manifest_path, tmp_path) -> None:
 
 def test_handle_missing_index_raises(manifest_path) -> None:
     """A failure dict that omits 'index' must raise ValueError."""
-    from pro.manifest import Manifest
     from pro.exceptions import ExceptionProtocol
+    from pro.manifest import Manifest
 
     m = Manifest(manifest_path)
     ep = ExceptionProtocol()

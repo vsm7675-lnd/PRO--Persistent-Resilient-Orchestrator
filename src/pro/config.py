@@ -1,8 +1,5 @@
 """ProConfig: pydantic-validated configuration loaded from YAML."""
 
-import os
-from typing import Optional
-
 import yaml
 from pydantic import BaseModel, Field, ValidationError, model_validator
 

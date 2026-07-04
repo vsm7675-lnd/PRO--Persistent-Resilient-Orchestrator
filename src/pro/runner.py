@@ -1,15 +1,17 @@
 """RunnerManager: async subprocess wrapper around the docker CLI for sandboxed tasks."""
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import sys
 import time
+import types
 import uuid
-from typing import Dict, List, Optional, Tuple
 
-from pro.security import SecurityProfile, DEFAULT as DEFAULT_SECURITY
+from pro.security import DEFAULT as DEFAULT_SECURITY
+from pro.security import SecurityProfile
 
 
 class RunnerError(RuntimeError):
@@ -22,9 +24,23 @@ class RunnerError(RuntimeError):
 # container-side /tmp is mounted as a tmpfs anyway, but the host path
 # /tmp/<project> is a legitimate scratch area.
 _FORBIDDEN_HOST_PREFIXES = [
-    "/etc", "/var", "/home", "/root", "/usr", "/bin", "/sbin",
-    "/lib", "/opt", "/srv", "/boot", "/proc", "/sys", "/dev",
-    "/run", "/mnt", "/media",
+    "/etc",
+    "/var",
+    "/home",
+    "/root",
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/opt",
+    "/srv",
+    "/boot",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run",
+    "/mnt",
+    "/media",
 ]
 
 if sys.platform == "win32":
@@ -47,9 +63,7 @@ def _validate_host_path(path: str, role: str) -> None:
     """Refuse to bind-mount a host path that is on the deny-list."""
     ap = os.path.abspath(path)
     if ap in _FORBIDDEN_HOST_EXACT:
-        raise RunnerError(
-            f"{role} path {path!r} resolves to a forbidden host root ({ap!r})"
-        )
+        raise RunnerError(f"{role} path {path!r} resolves to a forbidden host root ({ap!r})")
     # Also check a POSIX-normalized form so that on Windows a path like
     # C:\etc still matches the "/etc" rule.
     ap_posix = ap.replace(os.sep, "/")
@@ -82,9 +96,9 @@ class RunnerManager:
         state_dir: str = "state",
         input_dir: str = "input",
         output_dir: str = "output",
-        blueprint_path: Optional[str] = None,
+        blueprint_path: str | None = None,
         docker_bin: str = "docker",
-        security_profile: Optional[SecurityProfile] = None,
+        security_profile: SecurityProfile | None = None,
     ) -> None:
         """Initialize the manager with the host-side directories to bind-mount."""
         _validate_host_path(workspace_dir, "workspace_dir")
@@ -101,7 +115,7 @@ class RunnerManager:
         self.docker_bin = docker_bin
         self.security_profile = security_profile or DEFAULT_SECURITY
         # runner_id -> {"name": container_name, "container_id": str, ...}
-        self._runners: Dict[str, dict] = {}
+        self._runners: dict[str, dict] = {}
         self._closed = False
 
     # ------------------------------------------------------------------ helpers
@@ -111,7 +125,7 @@ class RunnerManager:
         # runner_id is a uuid hex, so this is safe.
         return f"pro-runner-{runner_id}"
 
-    def _security_flags(self) -> List[str]:
+    def _security_flags(self) -> list[str]:
         """Hardened security flags applied to every container.
 
         Delegates to the active SecurityProfile so the runner cannot
@@ -120,12 +134,11 @@ class RunnerManager:
         into `docker run` is a flat, easy-to-test list of `--key=value`
         tokens.
         """
-        argv: List[str] = [self.docker_bin, "run", "-d", "--rm"]
+        argv: list[str] = [self.docker_bin, "run", "-d", "--rm"]
         argv.extend(self.security_profile.canonical_security_argv(merged=True))
         return argv
 
-
-    def _security_flags_against_profile(self) -> List[str]:
+    def _security_flags_against_profile(self) -> list[str]:
         """Sanity-check the runner's flags against the active SecurityProfile.
 
         This is a guardrail: if the SecurityProfile's required flags ever
@@ -136,7 +149,7 @@ class RunnerManager:
         self.security_profile.validate(flags)
         return flags
 
-    def _volume_args(self) -> List[str]:
+    def _volume_args(self) -> list[str]:
         """Volume mounts: workspace rw, state ro, input ro, output rw (+ blueprint ro)."""
         args = [
             "-v",
@@ -149,17 +162,15 @@ class RunnerManager:
             f"{os.path.abspath(self.output_dir)}:/output:rw",
         ]
         if self.blueprint_path:
-            args.extend(
-                ["-v", f"{os.path.abspath(self.blueprint_path)}:/blueprint.md:ro"]
-            )
+            args.extend(["-v", f"{os.path.abspath(self.blueprint_path)}:/blueprint.md:ro"])
         return args
 
-    def _limit_args(self, limits: Dict[str, str]) -> Tuple[List[str], Optional[int]]:
+    def _limit_args(self, limits: dict[str, str]) -> tuple[list[str], int | None]:
         """Translate the limits dict into docker CLI flags.
 
         Returns (args, host_timeout). Does NOT mutate self.
         """
-        args: List[str] = []
+        args: list[str] = []
         mem = limits.get("memory")
         if mem:
             args.extend(["--memory", str(mem)])
@@ -167,7 +178,7 @@ class RunnerManager:
         if cpus:
             args.extend(["--cpus", str(cpus)])
         timeout_raw = limits.get("timeout")
-        host_timeout: Optional[int] = None
+        host_timeout: int | None = None
         if timeout_raw is not None and str(timeout_raw) != "":
             try:
                 host_timeout = int(timeout_raw)
@@ -175,7 +186,7 @@ class RunnerManager:
                 raise RunnerError(f"invalid timeout {timeout_raw!r}: {e}") from e
         return args, host_timeout
 
-    def _validate_env(self, env: Dict[str, str]) -> None:
+    def _validate_env(self, env: dict[str, str]) -> None:
         """Reject env values that cannot safely round-trip through docker -e."""
         for k, v in env.items():
             if not isinstance(k, str) or not k:
@@ -198,8 +209,8 @@ class RunnerManager:
                 )
 
     async def _run_docker(
-        self, args: List[str], timeout: Optional[float] = None
-    ) -> Tuple[int, str, str]:
+        self, args: list[str], timeout: float | None = None
+    ) -> tuple[int, str, str]:
         """Run a docker command via asyncio, returning (rc, stdout, stderr)."""
         proc = await asyncio.create_subprocess_exec(
             *args,
@@ -207,19 +218,13 @@ class RunnerManager:
             stderr=asyncio.subprocess.PIPE,
         )
         try:
-            stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(), timeout=timeout
-            )
-        except asyncio.TimeoutError:
-            try:
+            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            except ProcessLookupError:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await proc.wait()
-            except Exception:
-                pass
-            raise RunnerError(f"docker command timed out: {args[:5]!r}…")
+            raise RunnerError(f"docker command timed out: {args[:5]!r}…") from None
         return (
             proc.returncode if proc.returncode is not None else -1,
             stdout_b.decode("utf-8", errors="replace"),
@@ -231,10 +236,10 @@ class RunnerManager:
     async def spawn(
         self,
         image: str,
-        command: List[str],
-        volumes: Optional[Dict[str, str]] = None,
-        env: Optional[Dict[str, str]] = None,
-        limits: Optional[Dict[str, str]] = None,
+        command: list[str],
+        volumes: dict[str, str] | None = None,
+        env: dict[str, str] | None = None,
+        limits: dict[str, str] | None = None,
     ) -> str:
         """Spawn a sandboxed container and return its runner_id."""
         if self._closed:
@@ -279,14 +284,10 @@ class RunnerManager:
         if rc != 0:
             # Best-effort kill the container by name in case the CLI timed out
             # and left it running.
-            try:
+            with contextlib.suppress(RunnerError):
                 await self._run_docker([self.docker_bin, "kill", name], timeout=10)
-            except RunnerError:
-                pass
             self._runners.pop(runner_id, None)
-            raise RunnerError(
-                f"docker run failed (rc={rc}): {stderr.strip() or stdout.strip()}"
-            )
+            raise RunnerError(f"docker run failed (rc={rc}): {stderr.strip() or stdout.strip()}")
         # `docker run -d` prints the container id on its first line.
         lines = stdout.strip().splitlines()
         if not lines:
@@ -388,9 +389,7 @@ class RunnerManager:
         if not rec:
             raise RunnerError(f"unknown runner {runner_id!r}")
         target = rec.get("container_id") or rec["name"]
-        rc, stdout, _stderr = await self._run_docker(
-            [self.docker_bin, "wait", target], timeout=300
-        )
+        rc, stdout, _stderr = await self._run_docker([self.docker_bin, "wait", target], timeout=300)
         if rc != 0:
             raise RunnerError(f"docker wait failed for {target!r}")
         try:
@@ -429,15 +428,12 @@ class RunnerManager:
             return
         target = rec.get("container_id") or rec["name"]
         kill_args = [self.docker_bin, "kill", target]
-        try:
+        # Already gone is fine.
+        with contextlib.suppress(RunnerError):
             await self._run_docker(kill_args, timeout=30)
-        except RunnerError:
-            pass  # Already gone is fine.
         wait_args = [self.docker_bin, "wait", target]
-        try:
+        with contextlib.suppress(RunnerError):
             await self._run_docker(wait_args, timeout=60)
-        except RunnerError:
-            pass
         # Only drop the record after the container is confirmed gone
         # (or we gave up waiting). This prevents callers from thinking
         # the runner is dead while it is still running.
@@ -448,7 +444,7 @@ class RunnerManager:
         if not alive:
             self._runners.pop(runner_id, None)
 
-    async def get_logs(self, runner_id: str) -> Tuple[str, str]:
+    async def get_logs(self, runner_id: str) -> tuple[str, str]:
         """Return (stdout, stderr) captured from the container."""
         rec = self._runners.get(runner_id)
         if not rec:
@@ -462,9 +458,7 @@ class RunnerManager:
         ]
         rc, stdout, stderr = await self._run_docker(args, timeout=30)
         if rc != 0:
-            raise RunnerError(
-                f"docker logs failed (rc={rc}): {stderr.strip() or stdout.strip()}"
-            )
+            raise RunnerError(f"docker logs failed (rc={rc}): {stderr.strip() or stdout.strip()}")
         return stdout, stderr
 
     # Convenience for callers that want structured info
@@ -479,15 +473,16 @@ class RunnerManager:
             return
         self._closed = True
         for rid in list(self._runners.keys()):
-            try:
+            with contextlib.suppress(Exception):
                 await self.kill(rid)
-            except Exception:
-                pass
 
     async def __aenter__(self) -> "RunnerManager":
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> None:
         await self.aclose()
-
-

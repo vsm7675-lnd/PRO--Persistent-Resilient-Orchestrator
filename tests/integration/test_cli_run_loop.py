@@ -8,22 +8,19 @@ exception protocol on failure, and signal handling.
 import asyncio
 import os
 import shutil
-import signal
 import sys
 import types
 from pathlib import Path
-from typing import List
 
 import pytest
 
 from pro import cli
 
-
 # ------------------------------------------------------------------ mocks
 
 
 class _FakeProc:
-    def __init__(self, args: List[str], rc: int = 0, stdout: str = "", stderr: str = "") -> None:
+    def __init__(self, args: list[str], rc: int = 0, stdout: str = "", stderr: str = "") -> None:
         self.args = list(args)
         self._rc = rc
         self._stdout = stdout.encode("utf-8")
@@ -40,7 +37,7 @@ class _FakeProc:
 
 class _Docker:
     def __init__(self):
-        self.calls: List[List[str]] = []
+        self.calls: list[list[str]] = []
         self.containers: dict = {}  # name -> {"running": bool, "id": str}
         self._n = 0
         self._exit_codes: dict = {}  # cid -> exit_code
@@ -173,12 +170,12 @@ def test_cli_run_executes_all_rows(
     os.chdir(paths["root"])
 
     # Make containers appear to exit immediately so the loop doesn't sleep.
-    monkeypatch.setattr(
-        "pro.runner.RunnerManager.is_alive", lambda _self, _rid: asyncio.Future()
-    )
+    monkeypatch.setattr("pro.runner.RunnerManager.is_alive", lambda _self, _rid: asyncio.Future())
+
     # The Future above would hang; instead return a coroutine that resolves False.
     async def _fake_is_alive(*_a, **_k):
         return False
+
     monkeypatch.setattr("pro.runner.RunnerManager.is_alive", _fake_is_alive)
 
     rc = cli.main(["run", "--manifest", paths["manifest"]])
@@ -217,6 +214,7 @@ def test_cli_run_respects_stop_flag(
 
     async def _fake_is_alive(*_a, **_k):
         return False
+
     monkeypatch.setattr("pro.runner.RunnerManager.is_alive", _fake_is_alive)
 
     rc = cli.main(["run", "--manifest", paths["manifest"]])
@@ -254,6 +252,7 @@ def test_cli_run_halt_on_nonzero_exit(
 
     async def _fake_is_alive(*_a, **_k):
         return False
+
     monkeypatch.setattr("pro.runner.RunnerManager.is_alive", _fake_is_alive)
 
     rc = cli.main(["run", "--manifest", paths["manifest"]])
@@ -276,6 +275,7 @@ def test_cli_run_creates_checkpoints_when_per_step(
 
     async def _fake_is_alive(*_a, **_k):
         return False
+
     monkeypatch.setattr("pro.runner.RunnerManager.is_alive", _fake_is_alive)
 
     rc = cli.main(["run", "--manifest", paths["manifest"]])
@@ -299,6 +299,7 @@ def test_cli_run_populates_state_store(
 
     async def _fake_is_alive(*_a, **_k):
         return False
+
     monkeypatch.setattr("pro.runner.RunnerManager.is_alive", _fake_is_alive)
 
     rc = cli.main(["run", "--manifest", paths["manifest"]])

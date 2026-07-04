@@ -5,11 +5,10 @@ import logging
 import os
 import sys
 import threading
-from typing import Any, Dict, Optional
+from typing import Any
 
 from pro.atomic_fs import atomic_append
 from pro.secrets import scrub_dict
-
 
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 _LEVEL_RANK = {name: idx for idx, name in enumerate(_LEVELS)}
@@ -24,15 +23,13 @@ class Telemetry:
 
     def __init__(
         self,
-        log_path: Optional[str] = None,
+        log_path: str | None = None,
         min_level: str = "DEBUG",
         also_stdout: bool = True,
     ) -> None:
         """Configure the telemetry sink. Defaults to .pro/logs/session.jsonl."""
         if min_level not in _LEVEL_RANK:
-            raise ValueError(
-                f"min_level must be one of {_LEVELS}; got {min_level!r}"
-            )
+            raise ValueError(f"min_level must be one of {_LEVELS}; got {min_level!r}")
         self.min_level = min_level
         self.min_level_rank = _LEVEL_RANK[min_level]
         self.also_stdout = also_stdout
@@ -50,9 +47,7 @@ class Telemetry:
             return True  # unknown level: pass through, don't drop silently
         return _LEVEL_RANK[level] >= self.min_level_rank
 
-    def _format_line(
-        self, level: str, event_type: str, data: Dict[str, Any]
-    ) -> Dict[str, Any]:
+    def _format_line(self, level: str, event_type: str, data: dict[str, Any]) -> dict[str, Any]:
         """Build the structured event payload."""
         return {
             "level": level,
@@ -60,7 +55,7 @@ class Telemetry:
             "data": data,
         }
 
-    def _append_jsonl(self, payload: Dict[str, Any]) -> None:
+    def _append_jsonl(self, payload: dict[str, Any]) -> None:
         """Append one JSON object to the log file as a single line.
 
         Uses `atomic_append` (kernel-level append under a per-file lock)
@@ -71,9 +66,7 @@ class Telemetry:
 
     # ------------------------------------------------------------------ public
 
-    def log_event(
-        self, level: str, event_type: str, data: Optional[Dict[str, Any]] = None
-    ) -> None:
+    def log_event(self, level: str, event_type: str, data: dict[str, Any] | None = None) -> None:
         """Emit a structured event. Filters by min_level; writes to JSONL and stdout."""
         if not self._should_emit(level):
             return
@@ -97,13 +90,11 @@ class Telemetry:
             "CRITICAL": logging.CRITICAL,
         }.get(level, logging.INFO)
         clean_data = scrub_dict(dict(data))
-        self._logger.log(
-            std_level, "%s %s", event_type, json.dumps(clean_data, sort_keys=True)
-        )
+        self._logger.log(std_level, "%s %s", event_type, json.dumps(clean_data, sort_keys=True))
 
 
 # Module-level default instance, for callers that don't want to wire one up.
-_default: Optional[Telemetry] = None
+_default: Telemetry | None = None
 _default_lock = threading.Lock()
 
 
@@ -116,6 +107,6 @@ def get_default() -> Telemetry:
         return _default
 
 
-def log_event(level: str, event_type: str, data: Optional[Dict[str, Any]] = None) -> None:
+def log_event(level: str, event_type: str, data: dict[str, Any] | None = None) -> None:
     """Convenience wrapper: emit on the default Telemetry instance."""
     get_default().log_event(level, event_type, data)

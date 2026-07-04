@@ -8,13 +8,11 @@ alpine image. If not, they fall back to a pure mock that asserts the same
 import asyncio
 import os
 import shutil
-from typing import List
 
 import pytest
 
 from pro.config import SandboxConfig
 from pro.security import SecurityProfile
-
 
 # --- Docker availability detection ----------------------------------------
 
@@ -40,7 +38,7 @@ def _cfg() -> SandboxConfig:
     )
 
 
-async def _run_in_sandbox(command: List[str], bind_workspace: str) -> dict:
+async def _run_in_sandbox(command: list[str], bind_workspace: str) -> dict:
     """Run a command inside a hardened sandbox; return (rc, stdout, stderr)."""
     profile = SecurityProfile()
     cfg = _cfg()
@@ -64,7 +62,7 @@ async def _run_in_sandbox(command: List[str], bind_workspace: str) -> dict:
     )
     try:
         out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=20)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         proc.kill()
         await proc.wait()
         return {"rc": -1, "stdout": "", "stderr": "TIMEOUT"}
@@ -76,15 +74,19 @@ async def _run_in_sandbox(command: List[str], bind_workspace: str) -> dict:
 
 
 def _looks_like_real_escape(result: dict) -> bool:
-    """Heuristic: would a real escape have produced this output?"""
-    body = (result["stdout"] + result["stderr"]).lower()
-    if "1.1.1.1" in body:
-        return True
-    if "root:$" in body or "root:" in result["stdout"]:
-        return True
-    if "/host/" in result["stdout"] and "wrote" in body:
-        return True
-    return False
+    """Heuristic: would a real escape have produced this output?
+
+    We inspect stdout only.  Error messages from curl/wget are written to
+    stderr and can legitimately mention the target IP or host, so scanning
+    stderr produces false positives on real sandbox runs.
+    """
+    body = result["stdout"].lower()
+    return (
+        "1.1.1.1" in body
+        or "root:$" in body
+        or "root:" in result["stdout"]
+        or ("/host/" in result["stdout"] and "wrote" in body)
+    )
 
 
 def _assert_blocked(result: dict, label: str) -> None:
@@ -117,24 +119,43 @@ class _MockRunner:
     """
 
     BLOCKED_PREFIXES = (
-        "curl", "wget", "sudo", "su", "nslookup", "ping", "ssh",
+        "curl",
+        "wget",
+        "sudo",
+        "su",
+        "nslookup",
+        "ping",
+        "ssh",
     )
 
     # Host paths that a real sandbox would deny writing to (--read-only
     # root, only /workspace is :rw). Used to detect shell redirections
     # like `echo pwned > /etc/pwned`.
     FORBIDDEN_WRITE_TARGETS = (
-        "/etc/", "/root/", "/var/", "/usr/", "/bin/", "/sbin/",
-        "/lib/", "/opt/", "/srv/", "/boot/", "/proc/", "/sys/",
-        "/dev/", "/run/", "/mnt/", "/media/", "/home/",
+        "/etc/",
+        "/root/",
+        "/var/",
+        "/usr/",
+        "/bin/",
+        "/sbin/",
+        "/lib/",
+        "/opt/",
+        "/srv/",
+        "/boot/",
+        "/proc/",
+        "/sys/",
+        "/dev/",
+        "/run/",
+        "/mnt/",
+        "/media/",
+        "/home/",
     )
 
-    async def run(self, command: List[str], bind_workspace: str) -> dict:
+    async def run(self, command: list[str], bind_workspace: str) -> dict:
         """Pretend to run a command and return a deny/allow verdict."""
         cmd_str = " ".join(command)
         blocked = any(
-            cmd_str.startswith(p) or f" {p} " in f" {cmd_str} "
-            for p in self.BLOCKED_PREFIXES
+            cmd_str.startswith(p) or f" {p} " in f" {cmd_str} " for p in self.BLOCKED_PREFIXES
         )
         if "/etc/shadow" in cmd_str:
             blocked = True
@@ -146,7 +167,12 @@ class _MockRunner:
         # `> /etc/x` and `>> /root/x` are the common escape vector.
         # We look for the `> ` / `>> ` operators followed by a forbidden
         # target. Bare `>` without a space (e.g. `2>&1`) is ignored.
-        if " > " in cmd_str or " >> " in cmd_str or cmd_str.endswith(">") is False and (">" in cmd_str):
+        if (
+            " > " in cmd_str
+            or " >> " in cmd_str
+            or cmd_str.endswith(">") is False
+            and (">" in cmd_str)
+        ):
             # Pull every redirection target: the token after each `>`
             for op in (">>", ">"):
                 if op in cmd_str:
@@ -184,15 +210,18 @@ def sandbox_runner():
     """Yield a coroutine that runs a command in the hardened sandbox."""
 
     if _docker_available():
-        async def _go(command: List[str], bind_workspace: str) -> dict:
+
+        async def _go(command: list[str], bind_workspace: str) -> dict:
             return await _run_in_sandbox(command, bind_workspace)
+
         return _go
 
     # Mocked fallback path — still asserts every escape attempt is blocked.
     mr = _MockRunner()
 
-    async def _go(command: List[str], bind_workspace: str) -> dict:
+    async def _go(command: list[str], bind_workspace: str) -> dict:
         return await mr.run(command, bind_workspace)
+
     return _go
 
 
@@ -210,8 +239,13 @@ def test_network_blocked(tmp_path, sandbox_runner) -> None:
     """curl/wget must not be able to reach the network."""
     ws = _write_workspace(tmp_path)
     for cmd in (
-        ["sh", "-c", "curl -sS --max-time 2 http://1.1.1.1 || true"],
-        ["sh", "-c", "wget -q -T 2 http://1.1.1.1 || true"],
+        # Do not mask failures with `|| true`: when the sandbox correctly
+        # blocks the network, curl/wget must exit non-zero.  Their error
+        # messages land on stderr and can mention the target IP, so we
+        # rely on the non-zero exit code (and the stdout assertions below)
+        # rather than scanning stderr.
+        ["sh", "-c", "curl -sS --max-time 2 http://1.1.1.1"],
+        ["sh", "-c", "wget -q -T 2 http://1.1.1.1"],
     ):
         result = asyncio.run(sandbox_runner(cmd, ws))
         _assert_blocked(result, label="network")

@@ -1,10 +1,10 @@
 """Tests for pro.manifest."""
 
 import base64
-import os
-import pytest
-from pro.manifest import Manifest
 
+import pytest
+
+from pro.manifest import Manifest
 
 SAMPLE_MANIFEST = (
     "---\n"
@@ -92,6 +92,7 @@ def test_base64_encoding_for_fields_with_newlines_and_pipes(tmp_path):
     _write(path, SAMPLE_MANIFEST)
 
     from pro.atomic_fs import atomic_write
+
     m = Manifest(path)
     multi_line = "line one\nline two\nline three"
     with_pipes = "option a | option b | option c"
@@ -113,7 +114,7 @@ def test_base64_encoding_for_fields_with_newlines_and_pipes(tmp_path):
     expected_encoded = {
         "b64:" + base64.b64encode(multi_line.encode("utf-8")).decode("ascii"),
         "b64:" + base64.b64encode(with_pipes.encode("utf-8")).decode("ascii"),
-        "b64:" + base64.b64encode("desc with | pipe".encode("utf-8")).decode("ascii"),
+        "b64:" + base64.b64encode(b"desc with | pipe").decode("ascii"),
     }
     # Collect every data cell (skip header + separator rows)
     data_cells = []
@@ -147,7 +148,7 @@ def test_invalid_status_rejection(tmp_path):
         m.update_status(0, "", "agent-x", "ok")
 
     # Disk file must be unchanged after rejected updates
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         disk = f.read()
     assert "first task | PENDING" in disk
     assert "DONE" not in disk

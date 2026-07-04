@@ -1,13 +1,12 @@
 """Manifest module: load and update a markdown+YAML manifest with a table of tasks."""
 
 import base64
+import contextlib
 import re
-from typing import Optional, Tuple
 
 import yaml
 
-from pro.atomic_fs import atomic_write, safe_read
-
+from pro.atomic_fs import safe_read
 
 VALID_STATUSES = {"PENDING", "EXECUTING", "COMPLETED"}
 
@@ -16,9 +15,7 @@ VALID_STATUSES = {"PENDING", "EXECUTING", "COMPLETED"}
 # surrounding pipes, optional whitespace, optional colons for alignment).
 # Patched to also match the plain `| --- | --- | ...` form used by
 # `pro init` and most external editors.
-_SEPARATOR_RE = re.compile(
-    r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$"
-)
+_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$")
 
 
 _B64_PREFIX = "b64:"
@@ -147,9 +144,7 @@ class Manifest:
         to avoid O(n) re-serialization of the entire table.
         """
         if status not in VALID_STATUSES:
-            raise ValueError(
-                f"Invalid status: {status!r}. Must be one of {sorted(VALID_STATUSES)}"
-            )
+            raise ValueError(f"Invalid status: {status!r}. Must be one of {sorted(VALID_STATUSES)}")
         if index < 0 or index >= len(self.rows):
             raise IndexError(f"Row index {index} out of range (0..{len(self.rows) - 1})")
         # Mutate our in-memory copy so the caller's view is consistent.
@@ -159,7 +154,9 @@ class Manifest:
         row["VERIFICATION"] = verification
         import os
         import tempfile
+
         from pro.atomic_fs import _lock_for
+
         with _lock_for(self.path):
             if len(self.rows) > 100:
                 # Fast path: patch a single line instead of re-serializing
@@ -170,7 +167,9 @@ class Manifest:
                     lines = raw.splitlines()
                     row_line_idx = 2 + index  # header=0, sep=1
                     if row_line_idx < len(lines) and "|" in lines[row_line_idx]:
-                        old_cells = [c.strip() for c in lines[row_line_idx].strip().strip("|").split("|")]
+                        old_cells = [
+                            c.strip() for c in lines[row_line_idx].strip().strip("|").split("|")
+                        ]
                         if len(old_cells) == len(self.headers):
                             lines[row_line_idx] = self._serialize_row_line(index)
                             payload = "\n".join(lines) + "\n"
@@ -182,10 +181,8 @@ class Manifest:
                                 os.replace(tmp_path, self.path)
                             except Exception:
                                 if os.path.exists(tmp_path):
-                                    try:
+                                    with contextlib.suppress(OSError):
                                         os.unlink(tmp_path)
-                                    except OSError:
-                                        pass
                                 raise
                             # Update our own view to match what was written.
                             return
@@ -211,16 +208,13 @@ class Manifest:
                 os.replace(tmp_path, self.path)
             except Exception:
                 if os.path.exists(tmp_path):
-                    try:
+                    with contextlib.suppress(OSError):
                         os.unlink(tmp_path)
-                    except OSError:
-                        pass
                 raise
             # Update our own view to match what was written.
             self.rows = fresh.rows
 
-
-    def get_next_pending(self) -> Optional[Tuple[int, str]]:
+    def get_next_pending(self) -> tuple[int, str] | None:
         """Return (index, task description) of the first row whose STATUS is PENDING, else None."""
         for i, row in enumerate(self.rows):
             if row.get("STATUS") == "PENDING":

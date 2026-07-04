@@ -8,16 +8,13 @@ Test C: Re-spawning the same task does not produce duplicate runners.
 Test D: After a crash, the session state in the store remains consistent.
 """
 
-import asyncio
+import contextlib
 import os
 import sys
 import types
-import uuid
 from pathlib import Path
-from typing import List, Optional
 
 import pytest
-
 
 # --- in-test "Referee" (pidfile + WAL state + manifest reload) -----------
 
@@ -34,17 +31,15 @@ class _Referee:
         self,
         state,
         pidfile_path: str,
-        manifest_path: Optional[str] = None,
-        spawn_log: Optional[list] = None,
+        manifest_path: str | None = None,
+        spawn_log: list | None = None,
     ) -> None:
         self.state = state
         self.pidfile_path = pidfile_path
         self.manifest_path = manifest_path
         self.spawn_log = spawn_log if spawn_log is not None else []
         self._write_pidfile()
-        self._session_id = (
-            state.create_session(manifest_path) if manifest_path else None
-        )
+        self._session_id = state.create_session(manifest_path) if manifest_path else None
         state.commit()
         self._in_flight: set = set()
         self._last_runner: dict = {}
@@ -54,16 +49,14 @@ class _Referee:
             f.write(str(os.getpid()))
 
     def _drop_pidfile(self) -> None:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(self.pidfile_path)
-        except FileNotFoundError:
-            pass
 
     def stop(self) -> None:
         self._drop_pidfile()
 
     @property
-    def session_id(self) -> Optional[str]:
+    def session_id(self) -> str | None:
         return self._session_id
 
     # ------------------------------------------------------------------ core
@@ -74,7 +67,8 @@ class _Referee:
         if not os.path.exists(self.pidfile_path):
             return False
         try:
-            recorded = int(open(self.pidfile_path, "r", encoding="utf-8").read().strip())
+            with open(self.pidfile_path, encoding="utf-8") as f:
+                recorded = int(f.read().strip())
         except (ValueError, OSError):
             return True
         if recorded == os.getpid():
@@ -85,7 +79,7 @@ class _Referee:
             return True
         return False
 
-    def load_last_manifest(self) -> Optional[str]:
+    def load_last_manifest(self) -> str | None:
         """Read the most recent session's manifest path from the WAL store."""
         cur = self.state._conn.execute(
             "SELECT manifest_path FROM session ORDER BY created DESC LIMIT 1"
@@ -93,7 +87,7 @@ class _Referee:
         row = cur.fetchone()
         return row[0] if row else None
 
-    def spawn_runner(self, index: int) -> Optional[str]:
+    def spawn_runner(self, index: int) -> str | None:
         """Spawn a runner for the given row index. Idempotent."""
         # 1) In-memory idempotency: if we have already spawned this index in
         #    this referee lifetime, return the prior id.
@@ -107,9 +101,7 @@ class _Referee:
             # post-crash referee. The most recent session in the WAL
             # store is the one we belong to; reuse it so we don't
             # create a parallel "unknown" session.
-            cur = self.state._conn.execute(
-                "SELECT id FROM session ORDER BY created DESC LIMIT 1"
-            )
+            cur = self.state._conn.execute("SELECT id FROM session ORDER BY created DESC LIMIT 1")
             row = cur.fetchone()
             if row is not None:
                 sid = row[0]
@@ -122,10 +114,7 @@ class _Referee:
         #    COMPLETED) is reused. We never create a second row for the
         #    same (session, index) — that would break the contract that
         #    one row in the WAL store corresponds to one in-flight task.
-        existing = [
-            r for r in self.state.list_runners(sid)
-            if r["index"] == index
-        ]
+        existing = [r for r in self.state.list_runners(sid) if r["index"] == index]
         if existing:
             rid = existing[0]["id"]
             self._in_flight.add((sid, index))
@@ -169,7 +158,7 @@ class _FakeProc:
 
 class _Docker:
     def __init__(self):
-        self.calls: List[List[str]] = []
+        self.calls: list[list[str]] = []
         self._n = 0
 
     async def fake(self, *args, **kwargs):
@@ -249,9 +238,7 @@ def _seed(tmp_path: Path) -> dict:
 # ---------------------------------------------------------------- TEST A
 
 
-def test_a_sigkill_referee_stale_pidfile(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_a_sigkill_referee_stale_pidfile(tmp_path, docker: _Docker, fake_llm) -> None:
     """SIGKILL the referee without dropping its pidfile. A new instance must
     detect the stale pidfile on startup."""
     from pro.database import SQLiteStateStore
@@ -294,9 +281,7 @@ def test_a_sigkill_referee_stale_pidfile(
 # ---------------------------------------------------------------- TEST B
 
 
-def test_b_new_referee_loads_last_manifest_from_wal(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_b_new_referee_loads_last_manifest_from_wal(tmp_path, docker: _Docker, fake_llm) -> None:
     """A fresh referee instance must find the most recent manifest via the
     WAL-backed state store after the previous one died."""
     from pro.database import SQLiteStateStore
@@ -334,9 +319,7 @@ def test_b_new_referee_loads_last_manifest_from_wal(
 # ---------------------------------------------------------------- TEST C
 
 
-def test_c_no_duplicate_runners_idempotency(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_c_no_duplicate_runners_idempotency(tmp_path, docker: _Docker, fake_llm) -> None:
     """Spawning the same row index twice must return the SAME runner id, both
     within a single referee lifetime and across a referee restart."""
     from pro.database import SQLiteStateStore
@@ -361,9 +344,7 @@ def test_c_no_duplicate_runners_idempotency(
             f.write("999997")
         del ref1
         store_reopen = SQLiteStateStore(store.db_path)
-        ref2 = _Referee(
-            store_reopen, paths["pidfile"], manifest_path=None, spawn_log=spawn_log
-        )
+        ref2 = _Referee(store_reopen, paths["pidfile"], manifest_path=None, spawn_log=spawn_log)
         rid_c = ref2.spawn_runner(0)  # should be the SAME as rid_a
         assert rid_c == rid_a
         reused = [e for e in spawn_log if e["index"] == 0 and e["reused"]]
@@ -387,9 +368,7 @@ def test_c_no_duplicate_runners_idempotency(
 # ---------------------------------------------------------------- TEST D
 
 
-def test_d_session_state_consistent_after_crash(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_d_session_state_consistent_after_crash(tmp_path, docker: _Docker, fake_llm) -> None:
     """After a crash + restart, the session in the WAL store must remain
     consistent: same id, ACTIVE status, manifest path, and a coherent set
     of runner rows that matches the in-flight work the prior referee was
@@ -451,5 +430,3 @@ def test_d_session_state_consistent_after_crash(
         ref2.stop()
     finally:
         store.close()
-
-       

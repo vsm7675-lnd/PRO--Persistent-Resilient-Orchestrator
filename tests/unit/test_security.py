@@ -1,7 +1,6 @@
 """Tests for pro.security.SecurityProfile."""
 
 import pytest
-from pydantic import ValidationError
 
 from pro.config import SandboxConfig
 from pro.security import SecurityProfile
@@ -32,19 +31,13 @@ def test_build_flags_includes_all_mandatory_hardening() -> None:
     # A scratch tmpfs is mounted to give --read-only containers a writable spot.
     # build_flags emits this as two tokens ("--tmpfs", "/tmp:rw,...") so we
     # check for the adjacent pair rather than a single combined token.
-    pairs = list(zip(flags, flags[1:]))
-    assert any(
-        a == "--tmpfs" and b.startswith("/tmp")
-        for a, b in pairs
-    )
-
+    pairs = list(zip(flags, flags[1:], strict=False))
+    assert any(a == "--tmpfs" and b.startswith("/tmp") for a, b in pairs)
 
 
 def test_build_flags_handles_missing_resource_values() -> None:
     """Empty/zero resource values must NOT generate empty docker flags."""
-    flags = SecurityProfile().build_flags(
-        _cfg(memory_limit="", cpu_limit="", timeout=0)
-    )
+    flags = SecurityProfile().build_flags(_cfg(memory_limit="", cpu_limit="", timeout=0))
     assert "--memory" not in flags
     assert "--cpus" not in flags
     # timeout <= 0 must not produce a --stop-timeout
@@ -71,19 +64,18 @@ def test_validate_rejects_forbidden_flags() -> None:
     for bad in (
         "--privileged",
         "--cap-add=NET_ADMIN",
-        "--cap-add",                # bare form too
+        "--cap-add",  # bare form too
         "--network=host",
         "--network=HOST",
         "--pid=host",
         "--ipc=host",
         "--userns=host",
-        "--device=/dev/sda",        # no host device passthrough
-        "--volume",                 # long-form forbidden
+        "--device=/dev/sda",  # no host device passthrough
+        "--volume",  # long-form forbidden
     ):
         flags = sp.build_flags(_cfg()) + [bad]
         with pytest.raises(ValueError):
             sp.validate(flags)
-
 
 
 def test_default_profile_is_strict() -> None:

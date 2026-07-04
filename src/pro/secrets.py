@@ -2,11 +2,9 @@
 
 import os
 import re
-from typing import Iterable, Tuple
-
 
 # Whitelist of well-known environment variable names that hold secrets.
-ALLOWED_SECRET_KEYS: Tuple[str, ...] = (
+ALLOWED_SECRET_KEYS: tuple[str, ...] = (
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY",
@@ -37,9 +35,7 @@ class SecretsError(RuntimeError):
 def load(key: str) -> str:
     """Load a secret from the environment. Validates that the key is in the whitelist."""
     if key not in ALLOWED_SECRET_KEYS:
-        raise SecretsError(
-            f"Secret key {key!r} is not in ALLOWED_SECRET_KEYS; refusing to read it"
-        )
+        raise SecretsError(f"Secret key {key!r} is not in ALLOWED_SECRET_KEYS; refusing to read it")
     value = os.environ.get(key)
     if value is None or value == "":
         raise SecretsError(
@@ -60,7 +56,7 @@ def mask(data: str) -> str:
         key=lambda kv: len(kv[1]) if kv[1] else 0,
         reverse=True,
     )
-    for key, val in secrets:
+    for _key, val in secrets:
         if not val:
             continue
         if val in masked:

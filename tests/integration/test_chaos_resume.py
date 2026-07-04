@@ -8,17 +8,14 @@ Asserts SHA256 integrity after each resume and the expected manifest status tran
 """
 
 import asyncio
-import hashlib
+import contextlib
 import json
 import os
 import sys
-import time
 import types
 from pathlib import Path
-from typing import List, Optional
 
 import pytest
-
 
 # --- minimal in-test "Referee" (pidfile + WAL state) ---------------------
 
@@ -36,7 +33,7 @@ class _Referee:
         state,
         pidfile_path: str,
         checkpoint_manager=None,
-        session_id: Optional[str] = None,
+        session_id: str | None = None,
     ) -> None:
         self.state = state
         self.pidfile_path = pidfile_path
@@ -53,10 +50,8 @@ class _Referee:
             f.write(str(os.getpid()))
 
     def _drop_pidfile(self) -> None:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(self.pidfile_path)
-        except FileNotFoundError:
-            pass
 
     def register_runner(self, runner_id: str, pid: int) -> None:
         """Register a live runner. Uses (or lazily creates) the session id.
@@ -70,9 +65,7 @@ class _Referee:
         if self.session_id is None:
             self.session_id = self.state.create_session("unknown")
         self.known_runner_pids.add(pid)
-        self.state.add_runner(
-            self.session_id, index=0, status="RUNNING", pid=pid
-        )
+        self.state.add_runner(self.session_id, index=0, status="RUNNING", pid=pid)
         self.state.commit()
 
     def stop(self) -> None:
@@ -122,7 +115,7 @@ class _FakeProc:
 
 class _Docker:
     def __init__(self):
-        self.calls: List[List[str]] = []
+        self.calls: list[list[str]] = []
         self.containers = {}  # name -> {"running": bool, "id": str}
         self._n = 0
 
@@ -232,9 +225,7 @@ def _write_output(output_dir: str, runner_id: str, task_id: str) -> None:
 # ---------------------------------------------------------------- TEST A
 
 
-def test_a_kill_runner_mid_execution_then_resume(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_a_kill_runner_mid_execution_then_resume(tmp_path, docker: _Docker, fake_llm) -> None:
     """Kill runner-001 mid-execution; later resume from checkpoint + manifest."""
     from pro.checkpoint import CheckpointManager
     from pro.database import SQLiteStateStore
@@ -245,7 +236,7 @@ def test_a_kill_runner_mid_execution_then_resume(
     manifest = Manifest(paths["manifest"])
     store = SQLiteStateStore(str(tmp_path / "chaos_a.db"))
     try:
-        sid = store.create_session(paths["manifest"])
+        store.create_session(paths["manifest"])
         mgr = RunnerManager(
             workspace_dir=paths["workspace"],
             state_dir=paths["state"],
@@ -269,9 +260,9 @@ def test_a_kill_runner_mid_execution_then_resume(
         # Container is no longer running
         assert rid_001 not in mgr._runners
         # The fake docker backend should reflect that the container was stopped.
-        assert any(
-            v["running"] is False for v in docker.containers.values()
-        ), "expected at least one container to be stopped after kill"
+        assert any(v["running"] is False for v in docker.containers.values()), (
+            "expected at least one container to be stopped after kill"
+        )
 
         # 5. Resume: new Manifest instance loads from disk, the checkpoint
         # verifies, and we mark 001 COMPLETED with the runner's stored output.
@@ -293,9 +284,7 @@ def test_a_kill_runner_mid_execution_then_resume(
 # ---------------------------------------------------------------- TEST B
 
 
-def test_b_kill_referee_mid_session_then_recover(
-    tmp_path, docker: _Docker, fake_llm
-) -> None:
+def test_b_kill_referee_mid_session_then_recover(tmp_path, docker: _Docker, fake_llm) -> None:
     """Kill the referee mid-session; a new referee recovers from WAL + pidfile."""
     from pro.database import SQLiteStateStore
 
@@ -310,7 +299,8 @@ def test_b_kill_referee_mid_session_then_recover(
         ref1.register_runner("runner-B", pid=4343)
         assert os.path.exists(pidfile)
         # Pidfile points at our process
-        assert int(open(pidfile, "r", encoding="utf-8").read()) == os.getpid()
+        with open(pidfile, encoding="utf-8") as f:
+            assert int(f.read()) == os.getpid()
 
         # 2. Kill the referee WITHOUT a clean stop — simulate a crash by
         # leaving the pidfile on disk and not calling .stop().
@@ -322,9 +312,9 @@ def test_b_kill_referee_mid_session_then_recover(
         #    - read the WAL-backed state and recover the runner pids
         store_reopen = SQLiteStateStore(store.db_path)
         ref2 = _Referee.recover(store_reopen, pidfile)
-        assert getattr(ref2, "_recovered_from_pause") is True
-        assert 4242 in getattr(ref2, "_recovered_pids")
-        assert 4343 in getattr(ref2, "_recovered_pids")
+        assert ref2._recovered_from_pause is True
+        assert 4242 in ref2._recovered_pids
+        assert 4343 in ref2._recovered_pids
         assert 4242 in ref2.known_runner_pids
         assert 4343 in ref2.known_runner_pids
 
@@ -349,13 +339,13 @@ def test_c_exception_at_003_rolls_back_to_002_checkpoint(
     and leaves the most recent intact checkpoint at 002 to roll back to."""
     from pro.checkpoint import CheckpointManager
     from pro.database import SQLiteStateStore
+    from pro.error_classifier import ErrorClassifier
     from pro.exceptions import (
         HUMAN_INTERVENTION_VERIFICATION,
         CircuitBreaker,
         ExceptionProtocol,
     )
     from pro.manifest import Manifest
-    from pro.error_classifier import ErrorClassifier
 
     paths = _seed(tmp_path)
     manifest = Manifest(paths["manifest"])

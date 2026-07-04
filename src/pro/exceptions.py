@@ -1,8 +1,6 @@
 """ExceptionProtocol and CircuitBreaker: per-row failure handling for the manifest."""
 
-from typing import Dict, Optional
-
-from pro.manifest import Manifest
+import contextlib
 
 from pro.checkpoint import CheckpointManager
 from pro.error_classifier import (
@@ -11,7 +9,7 @@ from pro.error_classifier import (
     UNKNOWN,
     ErrorClassifier,
 )
-
+from pro.manifest import Manifest
 
 HUMAN_INTERVENTION_VERIFICATION = (
     "HUMAN_INTERVENTION_REQUIRED: non-retryable or unknown failure; "
@@ -27,7 +25,7 @@ class CircuitBreaker:
         if max_retries < 0:
             raise ValueError("max_retries must be non-negative")
         self.max_retries = int(max_retries)
-        self._counts: Dict[int, int] = {}
+        self._counts: dict[int, int] = {}
 
     def is_open(self, index: int) -> bool:
         """Return True when the breaker for `index` has exceeded its retry budget."""
@@ -49,7 +47,6 @@ class CircuitBreaker:
         # UNKNOWN: intentionally ignored. The protocol layer maps
         # UNKNOWN -> NON_RETRYABLE before calling this method.
 
-
     def reset(self, index: int) -> None:
         """Clear the failure counter for `index`."""
         self._counts.pop(index, None)
@@ -64,10 +61,10 @@ class ExceptionProtocol:
 
     def __init__(
         self,
-        classifier: ErrorClassifier = None,
-        breaker: CircuitBreaker = None,
-        checkpoint_manager: CheckpointManager = None,
-        workspace_dir: Optional[str] = None,
+        classifier: ErrorClassifier | None = None,
+        breaker: CircuitBreaker | None = None,
+        checkpoint_manager: CheckpointManager | None = None,
+        workspace_dir: str | None = None,
     ) -> None:
         """Wire an ExceptionProtocol to a classifier, breaker, checkpoint manager.
 
@@ -109,11 +106,9 @@ class ExceptionProtocol:
         # NON_RETRYABLE (or UNKNOWN defaulted): immediate halt.
         # 1) Take a checkpoint of the current workspace if a manager is wired.
         if self.checkpoint_manager is not None and self.workspace_dir:
-            try:
+            # If the workspace dir is missing we still want to halt.
+            with contextlib.suppress(Exception):
                 self.checkpoint_manager.create(self.workspace_dir, f"halt-{index}")
-            except Exception:
-                # If the workspace dir is missing we still want to halt.
-                pass
         # 2) Return the row to PENDING with a structured human-stop message.
         manifest.update_status(
             index,
@@ -121,5 +116,3 @@ class ExceptionProtocol:
             runner=runner,
             verification=HUMAN_INTERVENTION_VERIFICATION,
         )
-
-

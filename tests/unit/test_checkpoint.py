@@ -39,7 +39,7 @@ def test_create_checkpoint_and_structure(tmp_path):
     assert (ck_dir / "files" / "sub" / "b.txt").is_file()
     assert (ck_dir / "files" / "sub" / "deeper" / "c.txt").is_file()
 
-    with open(ck_dir / "manifest.json", "r", encoding="utf-8") as f:
+    with open(ck_dir / "manifest.json", encoding="utf-8") as f:
         record = json.load(f)
     assert record["label"] == "snap1"
     files = record["files"]

@@ -4,7 +4,6 @@ import os
 
 import pytest
 
-
 # --- fake encoder (no tiktoken import) -----------------------------------
 
 
@@ -70,12 +69,12 @@ def test_partial_log_written_mid_stream(tmp_path):
     clamp.stream_chunk("a" * 1024)
     partial_path = os.path.join(str(tmp_path), "partial.log")
     assert os.path.exists(partial_path)
-    with open(partial_path, "r", encoding="utf-8") as f:
+    with open(partial_path, encoding="utf-8") as f:
         contents = f.read()
     assert len(contents) >= 512
     # And a second large chunk appends, doesn't truncate.
     clamp.stream_chunk("b" * 1024)
-    with open(partial_path, "r", encoding="utf-8") as f:
+    with open(partial_path, encoding="utf-8") as f:
         contents2 = f.read()
     assert len(contents2) > len(contents)
 
@@ -102,9 +101,7 @@ def test_audit_with_actual_usage(tmp_path):
     from pro.token_clamp import TokenBudgetExceeded, TokenClamp
 
     enc = _FakeEncoder(chars_per_token=1)
-    clamp = TokenClamp(
-        budget=100, output_dir=str(tmp_path), audit_drift_tolerance=0.0, encoder=enc
-    )
+    clamp = TokenClamp(budget=100, output_dir=str(tmp_path), audit_drift_tolerance=0.0, encoder=enc)
     clamp.audit(50)
     assert clamp.used == 50
     with pytest.raises(TokenBudgetExceeded):
@@ -142,7 +139,6 @@ def test_audit_drift_detection(tmp_path):
     # 25 = 75% under used — clearly outside ±50%
     with pytest.raises(TokenBudgetExceeded):
         clamp.audit(25)
-
 
 
 def test_audit_drift_tolerance_zero_disables_check(tmp_path):

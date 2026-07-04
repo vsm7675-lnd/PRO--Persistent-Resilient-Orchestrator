@@ -2,10 +2,8 @@
 
 import logging
 import time
-from typing import List, Optional, Set
 
 import psutil
-
 
 _LOG = logging.getLogger("pro.reaper")
 
@@ -55,11 +53,11 @@ class ProcessReaper:
 
     def __init__(
         self,
-        known_runner_pids: Optional[Set[int]] = None,
+        known_runner_pids: set[int] | None = None,
         escalation_timeout: float = DEFAULT_ESCALATION_TIMEOUT,
     ) -> None:
         """Configure the reaper with the set of PIDs that have active parents."""
-        self.known_runner_pids: Set[int] = set(known_runner_pids or set())
+        self.known_runner_pids: set[int] = set(known_runner_pids or set())
         self.escalation_timeout = float(escalation_timeout)
 
     # ----------------------------------------------------------------- helpers
@@ -99,9 +97,7 @@ class ProcessReaper:
             return True
         return False
 
-
-
-    def _terminate(self, proc: psutil.Process) -> int:
+    def _terminate(self, proc: psutil.Process) -> int | None:
         """SIGTERM → wait → SIGKILL a process. Returns the pid.
 
         Returns `None` if the process is already gone when we try to
@@ -129,12 +125,11 @@ class ProcessReaper:
             _LOG.info("reaper: pid=%s exited after SIGTERM", pid)
         return pid
 
-
     # ------------------------------------------------------------------ public
 
-    def reap_all(self) -> List[int]:
+    def reap_all(self) -> list[int]:
         """Scan for orphan runner processes, kill them, and return their PIDs."""
-        killed: List[int] = []
+        killed: list[int] = []
         for proc in psutil.process_iter(attrs=["pid"]):
             try:
                 if not _looks_like_runner(proc):
@@ -151,7 +146,6 @@ class ProcessReaper:
                 # Process vanished or we lost access mid-iteration; skip.
                 continue
         return killed
-
 
     def reap_runner(self, pid: int) -> bool:
         """Reap a specific runner by host PID. Returns True if a process was killed."""

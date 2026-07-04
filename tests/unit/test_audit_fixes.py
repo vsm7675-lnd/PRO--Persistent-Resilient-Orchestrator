@@ -1,11 +1,10 @@
 """Regression tests for the production-audit fixes (P0-1, P0-2, P0-3, P0-10, P1-1)."""
 
-import os
+import sqlite3
 
 import pytest
 
-from pro.atomic_fs import atomic_append, atomic_write, safe_read
-
+from pro.atomic_fs import atomic_append, safe_read
 
 # --- atomic_append ---------------------------------------------------------
 
@@ -32,6 +31,7 @@ def test_atomic_append_concurrent_no_loss(tmp_path):
     append syscall under a per-file lock, so no window exists.
     """
     import threading
+
     p = tmp_path / "concurrent.txt"
     n_writers = 20
     n_writes = 50
@@ -165,5 +165,5 @@ def test_state_store_context_manager(tmp_path):
     with SQLiteStateStore(p) as store:
         store.create_session("m.md")
     # After exit the store is closed; a subsequent op should fail.
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.ProgrammingError):
         store.create_session("m.md")
