@@ -96,8 +96,11 @@ jobs:
           from pathlib import Path
           p = Path("manifest.md")
           text = p.read_text(encoding="utf-8")
+          # Use simple read-only commands; writing to the bind-mounted workspace
+          # would require aligning host/container UIDs, which is not what this
+          # end-to-end smoke test is exercising.
           text = text.replace("first task", "true")
-          text = text.replace("second task", "echo done > /workspace/done.txt")
+          text = text.replace("second task", "echo done")
           p.write_text(text, encoding="utf-8")
           PY
           pro run
