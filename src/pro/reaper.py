@@ -32,6 +32,24 @@ def _wait_until_gone(proc: psutil.Process, timeout: float) -> bool:
     return not _is_alive(proc)
 
 
+def _looks_like_runner(proc: psutil.Process) -> bool:
+    """Heuristic: does this process look like a runner we might have spawned?
+
+    We only consider processes whose command line mentions 'docker'
+    or 'pro-runner' so we don't touch unrelated system processes.
+    """
+    try:
+        cmdline = proc.cmdline()
+        if any("docker" in part or "pro-runner" in part for part in cmdline):
+            return True
+        name = proc.name()
+        if "docker" in name or "pro-runner" in name:
+            return True
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+    return False
+
+
 class ProcessReaper:
     """Find and terminate orphan runner processes. SIGTERM first, SIGKILL after 5s."""
 
@@ -115,10 +133,12 @@ class ProcessReaper:
     # ------------------------------------------------------------------ public
 
     def reap_all(self) -> List[int]:
-        """Scan for orphan processes, kill them, and return their PIDs."""
+        """Scan for orphan runner processes, kill them, and return their PIDs."""
         killed: List[int] = []
         for proc in psutil.process_iter(attrs=["pid"]):
             try:
+                if not _looks_like_runner(proc):
+                    continue
                 if not self._is_orphan(proc):
                     continue
                 _LOG.info("reaper: found orphan pid=%s", proc.pid)
@@ -133,17 +153,12 @@ class ProcessReaper:
         return killed
 
 
-    def reap_runner(self, runner_id: str) -> bool:
-        """Reap a specific runner by id. Returns True if a process was killed."""
+    def reap_runner(self, pid: int) -> bool:
+        """Reap a specific runner by host PID. Returns True if a process was killed."""
         try:
-            target_pid = int(runner_id)
-        except (TypeError, ValueError):
-            _LOG.error("reaper: invalid runner_id %r; expected integer pid", runner_id)
-            return False
-        try:
-            proc = psutil.Process(target_pid)
+            proc = psutil.Process(int(pid))
         except psutil.NoSuchProcess:
-            _LOG.info("reaper: runner %s already gone", runner_id)
+            _LOG.info("reaper: runner pid=%s already gone", pid)
             return False
         self._terminate(proc)
         return True

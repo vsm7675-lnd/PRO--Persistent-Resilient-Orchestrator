@@ -21,17 +21,23 @@ _SEPARATOR_RE = re.compile(
 )
 
 
+_B64_PREFIX = "b64:"
+
+
 def _maybe_encode(value: str) -> str:
     """Base64-encode a cell value if it contains characters that would break a markdown table."""
     if "\n" in value or "|" in value:
-        return base64.b64encode(value.encode("utf-8")).decode("ascii")
+        encoded = base64.b64encode(value.encode("utf-8")).decode("ascii")
+        return _B64_PREFIX + encoded
     return value
 
 
 def _maybe_decode(value: str) -> str:
     """Decode a base64-encoded cell value, falling back to the raw string on failure."""
+    if not value.startswith(_B64_PREFIX):
+        return value
     try:
-        decoded = base64.b64decode(value, validate=True).decode("utf-8")
+        decoded = base64.b64decode(value[len(_B64_PREFIX) :], validate=True).decode("utf-8")
         return decoded
     except Exception:
         return value
@@ -76,6 +82,9 @@ class Manifest:
             if "|" not in line:
                 continue
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) != len(self.headers):
+                # Malformed row: skip rather than silently mis-align data.
+                continue
             row = {}
             for i, h in enumerate(self.headers):
                 val = cells[i] if i < len(cells) else ""
@@ -115,6 +124,17 @@ class Manifest:
             out.append("| " + " | ".join(cells) + " |")
         return "\n".join(out) + "\n"
 
+    def _serialize_row_line(self, index: int) -> str:
+        """Rebuild a single markdown table row line from self.rows[index]."""
+        row = self.rows[index]
+        cells = []
+        for i, h in enumerate(self.headers):
+            val = str(row.get(h, ""))
+            if i >= 1:
+                val = _maybe_encode(val)
+            cells.append(val)
+        return "| " + " | ".join(cells) + " |"
+
     def update_status(self, index: int, status: str, runner: str, verification: str) -> None:
         """Update the status/runner/verification columns of a row and persist atomically.
 
@@ -122,6 +142,9 @@ class Manifest:
         from disk and merge our single-row change. This prevents the
         classic "two processes both think they have the latest copy"
         corruption that a pure in-memory update would allow.
+
+        For manifests with >100 rows a line-oriented fast path is used
+        to avoid O(n) re-serialization of the entire table.
         """
         if status not in VALID_STATUSES:
             raise ValueError(
@@ -134,16 +157,42 @@ class Manifest:
         row["STATUS"] = status
         row["RUNNER"] = runner
         row["VERIFICATION"] = verification
-        # Reload-then-write under ONE lock acquisition. We can't use
-        # atomic_write here because it would re-acquire the same
-        # per-file lock and the filelock library is non-reentrant by
-        # default. So we drive the write directly: take the lock, read
-        # the current file, merge, write the tmp + replace.
         import os
         import tempfile
         from pro.atomic_fs import _lock_for
         with _lock_for(self.path):
+            if len(self.rows) > 100:
+                # Fast path: patch a single line instead of re-serializing
+                # the entire manifest. If anything looks off, fall back
+                # to the safe full-reload path.
+                try:
+                    raw = safe_read(self.path)
+                    lines = raw.splitlines()
+                    row_line_idx = 2 + index  # header=0, sep=1
+                    if row_line_idx < len(lines) and "|" in lines[row_line_idx]:
+                        old_cells = [c.strip() for c in lines[row_line_idx].strip().strip("|").split("|")]
+                        if len(old_cells) == len(self.headers):
+                            lines[row_line_idx] = self._serialize_row_line(index)
+                            payload = "\n".join(lines) + "\n"
+                            dirpath = os.path.dirname(os.path.abspath(self.path))
+                            fd, tmp_path = tempfile.mkstemp(dir=dirpath, prefix=".tmp_", text=True)
+                            try:
+                                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                                    f.write(payload)
+                                os.replace(tmp_path, self.path)
+                            except Exception:
+                                if os.path.exists(tmp_path):
+                                    try:
+                                        os.unlink(tmp_path)
+                                    except OSError:
+                                        pass
+                                raise
+                            # Update our own view to match what was written.
+                            return
+                except Exception:
+                    pass  # Fall through to safe path on any anomaly
 
+            # Safe path: reload the entire manifest, merge, full serialize.
             fresh = Manifest(self.path)
             if index >= len(fresh.rows):
                 raise IndexError(
@@ -167,8 +216,8 @@ class Manifest:
                     except OSError:
                         pass
                 raise
-        # Update our own view to match what was written.
-        self.rows = fresh.rows
+            # Update our own view to match what was written.
+            self.rows = fresh.rows
 
 
     def get_next_pending(self) -> Optional[Tuple[int, str]]:

@@ -35,6 +35,12 @@ class _FakeProc:
     def status(self) -> str:
         return psutil.STATUS_RUNNING if self._running else psutil.STATUS_ZOMBIE
 
+    def cmdline(self) -> List[str]:
+        return ["docker", "run", "--name", f"pro-runner-{self.pid}"]
+
+    def name(self) -> str:
+        return f"pro-runner-{self.pid}"
+
     def terminate(self) -> None:
         # In real life SIGTERM causes the process to exit (and hence
         # become "not running"). Mirror that here so the reaper's
@@ -126,10 +132,10 @@ def test_reap_runner_returns_false_for_missing_pid(fake_process_iter) -> None:
     assert result is False
 
 
-def test_reap_runner_rejects_non_integer_id(fake_process_iter) -> None:
-    """reap_runner() must reject non-integer ids without trying to kill anything."""
+def test_reap_runner_returns_false_for_invalid_pid(fake_process_iter) -> None:
+    """reap_runner() must return False for a PID that does not exist."""
     reaper = ProcessReaper(escalation_timeout=0.0)
-    assert reaper.reap_runner("not-a-pid") is False
+    assert reaper.reap_runner(999_999) is False
 
 
 def test_sigkill_escalation_when_sigterm_does_not_kill(

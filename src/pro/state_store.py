@@ -21,3 +21,7 @@ class StateStore(ABC):
     @abstractmethod
     def list_runners(self, session_id: str) -> list:
         """Return a list of plain dicts describing runners for the session."""
+
+    @abstractmethod
+    def update_session(self, session_id: str, **kwargs) -> None:
+        """Update fields on an existing session."""

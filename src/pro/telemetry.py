@@ -4,9 +4,11 @@ import json
 import logging
 import os
 import sys
+import threading
 from typing import Any, Dict, Optional
 
 from pro.atomic_fs import atomic_append
+from pro.secrets import scrub_dict
 
 
 _LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -85,7 +87,8 @@ class Telemetry:
                 if key_bits:
                     summary = f"{summary} ({key_bits})"
             print(summary, file=sys.stdout)
-        # Mirror to stdlib logging for any configured handlers
+        # Mirror to stdlib logging for any configured handlers.
+        # Scrub secrets first so configured handlers never leak keys.
         std_level = {
             "DEBUG": logging.DEBUG,
             "INFO": logging.INFO,
@@ -93,19 +96,24 @@ class Telemetry:
             "ERROR": logging.ERROR,
             "CRITICAL": logging.CRITICAL,
         }.get(level, logging.INFO)
-        self._logger.log(std_level, "%s %s", event_type, json.dumps(data, sort_keys=True))
+        clean_data = scrub_dict(dict(data))
+        self._logger.log(
+            std_level, "%s %s", event_type, json.dumps(clean_data, sort_keys=True)
+        )
 
 
 # Module-level default instance, for callers that don't want to wire one up.
 _default: Optional[Telemetry] = None
+_default_lock = threading.Lock()
 
 
 def get_default() -> Telemetry:
     """Return (or lazily create) the module-level default Telemetry instance."""
     global _default
-    if _default is None:
-        _default = Telemetry()
-    return _default
+    with _default_lock:
+        if _default is None:
+            _default = Telemetry()
+        return _default
 
 
 def log_event(level: str, event_type: str, data: Optional[Dict[str, Any]] = None) -> None:

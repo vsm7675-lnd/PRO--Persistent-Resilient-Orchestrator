@@ -53,8 +53,14 @@ def mask(data: str) -> str:
     if not isinstance(data, str) or not data:
         return data
     masked = data
-    for key in ALLOWED_SECRET_KEYS:
-        val = os.environ.get(key)
+    # Sort by length (longest first) so a shorter secret that is a substring
+    # of a longer one does not partially mask the longer secret.
+    secrets = sorted(
+        ((k, os.environ.get(k)) for k in ALLOWED_SECRET_KEYS),
+        key=lambda kv: len(kv[1]) if kv[1] else 0,
+        reverse=True,
+    )
+    for key, val in secrets:
         if not val:
             continue
         if val in masked:

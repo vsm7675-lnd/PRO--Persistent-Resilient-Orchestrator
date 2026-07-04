@@ -14,12 +14,14 @@ class Blueprint:
         """Load system_blueprint.md from disk and validate required fields."""
         self.path = path
         raw = safe_read(path)
-        if not raw.startswith("---\n"):
+        # Normalise CRLF → LF so frontmatter delimiters work on Windows.
+        text = raw.replace("\r\n", "\n")
+        if not text.startswith("---\n"):
             raise ValueError(f"Blueprint file {path!r} is missing YAML frontmatter")
-        end = raw.find("\n---\n", 4)
+        end = text.find("\n---\n", 4)
         if end == -1:
             raise ValueError(f"Blueprint file {path!r} has unterminated YAML frontmatter")
-        fm_text = raw[4:end]
+        fm_text = text[4:end]
         data = yaml.safe_load(fm_text)
         if not isinstance(data, dict):
             raise ValueError(f"Blueprint file {path!r} frontmatter is not a mapping")

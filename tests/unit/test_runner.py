@@ -47,7 +47,11 @@ class _SubprocessRecorder:
         self.calls.append(list(args))
         # Special-case `docker inspect` so callers can toggle aliveness easily.
         if len(args) >= 2 and args[1] == "inspect":
-            stdout = "true" if self.inspect_running else "false"
+            # If the format asks for ExitCode, return a numeric string.
+            if any("ExitCode" in a for a in args):
+                stdout = "0" if self.inspect_running else "7"
+            else:
+                stdout = "true" if self.inspect_running else "false"
             return _FakeProc(list(args), 0, stdout=stdout, stderr="")
         if not self.responses:
             # Default: success with empty output
@@ -193,12 +197,13 @@ def test_kill_invokes_docker_kill_and_wait(recorder: _SubprocessRecorder) -> Non
     rid = asyncio.run(mgr.spawn("alpine:3", ["sleep", "1"], {}, {}, {}))
     recorder.queue(rc=0)  # docker kill
     recorder.queue(rc=0)  # docker wait
+    recorder.inspect_running = False  # so is_alive() returns False after kill
     asyncio.run(mgr.kill(rid))
     kill_calls = [c for c in recorder.calls if c[:2] == ["docker", "kill"]]
     wait_calls = [c for c in recorder.calls if c[:2] == ["docker", "wait"]]
     assert len(kill_calls) == 1
     assert len(wait_calls) == 1
-    # Record is removed
+    # Record is removed once the container is confirmed gone
     assert rid not in mgr._runners
 
 
@@ -312,6 +317,42 @@ def test_spawn_rejects_root(tmp_path) -> None:
         RunnerManager(workspace_dir="/")
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows-specific path checks.",
+)
+def test_spawn_rejects_windows_system_root(tmp_path) -> None:
+    r"""C:\Windows must be rejected as a host path on Windows."""
+    from pro.runner import RunnerError, RunnerManager
+
+    with pytest.raises(RunnerError):
+        RunnerManager(workspace_dir="C:\\Windows")
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows-specific path checks.",
+)
+def test_spawn_rejects_program_files(tmp_path) -> None:
+    r"""C:\Program Files must be rejected as a host path on Windows."""
+    from pro.runner import RunnerError, RunnerManager
+
+    with pytest.raises(RunnerError):
+        RunnerManager(workspace_dir="C:\\Program Files")
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows-specific path checks.",
+)
+def test_spawn_rejects_windows_system32_subdir(tmp_path) -> None:
+    r"""A path under C:\Windows\System32 must be rejected on Windows."""
+    from pro.runner import RunnerError, RunnerManager
+
+    with pytest.raises(RunnerError):
+        RunnerManager(workspace_dir="C:\\Windows\\System32\\evil")
+
+
 
 def test_spawn_rejects_nul_in_env(recorder: _SubprocessRecorder) -> None:
     """An env value containing a NUL byte must be rejected at spawn time."""
@@ -355,6 +396,53 @@ def test_runner_manager_async_context_manager(recorder: _SubprocessRecorder) -> 
         assert mgr._closed is True
 
     asyncio.run(_go())
+
+
+def test_wait_returns_exit_code(recorder: _SubprocessRecorder) -> None:
+    """wait() must call docker wait and return the exit code as an int."""
+    from pro.runner import RunnerManager
+
+    recorder.queue(rc=0, stdout="cidwait\n")  # spawn
+    recorder.queue(rc=0, stdout="42\n")         # docker wait
+    mgr = RunnerManager()
+    rid = asyncio.run(mgr.spawn("alpine:3", ["false"], {}, {}, {}))
+    exit_code = asyncio.run(mgr.wait(rid))
+    assert exit_code == 42
+    wait_call = next(c for c in recorder.calls if c[:2] == ["docker", "wait"])
+    assert wait_call[-1] == "cidwait"
+
+
+def test_get_exit_code_returns_int(recorder: _SubprocessRecorder) -> None:
+    """get_exit_code() must call docker inspect and parse the exit code."""
+    from pro.runner import RunnerManager
+
+    recorder.queue(rc=0, stdout="cidexit\n")   # spawn
+    mgr = RunnerManager()
+    rid = asyncio.run(mgr.spawn("alpine:3", ["sh"], {}, {}, {}))
+    # Set inspect_running=False so the fixture yields a non-zero exit code.
+    recorder.inspect_running = False
+    code = asyncio.run(mgr.get_exit_code(rid))
+    assert code == 7
+    inspect_call = next(c for c in recorder.calls if c[:2] == ["docker", "inspect"])
+    assert "{{.State.ExitCode}}" in inspect_call
+
+
+def test_wait_unknown_runner_raises(recorder: _SubprocessRecorder) -> None:
+    """wait() must raise RunnerError for an unknown runner id."""
+    from pro.runner import RunnerError, RunnerManager
+
+    mgr = RunnerManager()
+    with pytest.raises(RunnerError):
+        asyncio.run(mgr.wait("nope"))
+
+
+def test_get_exit_code_unknown_runner_raises(recorder: _SubprocessRecorder) -> None:
+    """get_exit_code() must raise RunnerError for an unknown runner id."""
+    from pro.runner import RunnerError, RunnerManager
+
+    mgr = RunnerManager()
+    with pytest.raises(RunnerError):
+        asyncio.run(mgr.get_exit_code("nope"))
 
 
 

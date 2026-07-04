@@ -108,12 +108,12 @@ def test_base64_encoding_for_fields_with_newlines_and_pipes(tmp_path):
     assert m2.get_by_index(1)["VERIFICATION"] == with_pipes
     assert m2.get_by_index(1)["DESCRIPTION"] == tricky_desc
 
-    # On-disk: encoded cells must be valid base64, decoded value must equal the original
+    # On-disk: encoded cells must carry the b64: prefix, decoded value must equal the original
     raw = m2.to_string()
     expected_encoded = {
-        base64.b64encode(multi_line.encode("utf-8")).decode("ascii"),
-        base64.b64encode(with_pipes.encode("utf-8")).decode("ascii"),
-        base64.b64encode("desc with | pipe".encode("utf-8")).decode("ascii"),
+        "b64:" + base64.b64encode(multi_line.encode("utf-8")).decode("ascii"),
+        "b64:" + base64.b64encode(with_pipes.encode("utf-8")).decode("ascii"),
+        "b64:" + base64.b64encode("desc with | pipe".encode("utf-8")).decode("ascii"),
     }
     # Collect every data cell (skip header + separator rows)
     data_cells = []

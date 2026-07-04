@@ -32,7 +32,8 @@ def _pidfile_is_stale(pidfile: str) -> bool:
     if not os.path.exists(pidfile):
         return False
     try:
-        raw = open(pidfile, "r", encoding="utf-8").read().strip()
+        with open(pidfile, "r", encoding="utf-8") as f:
+            raw = f.read().strip()
         pid = int(raw)
     except (OSError, ValueError):
         return True
@@ -153,10 +154,24 @@ class RefereeRecovery:
                     ),
                 }
 
-        # 6) Build the resume state. The previous version of this method
-        # had a tangled set of "stale pidfile + no completed work" branches
-        # that were dead code given the loop above; the simplified logic
-        # below is the result of P1-10.
+        # 6) Load complementary state from the WAL store if it exists.
+        runner_rows: list = []
+        if os.path.isfile(db_path):
+            try:
+                from pro.database import SQLiteStateStore
+                with SQLiteStateStore(db_path) as store:
+                    for sid in [
+                        r["id"]
+                        for r in store._conn.execute(
+                            "SELECT id FROM session ORDER BY created DESC"
+                        ).fetchall()
+                    ]:
+                        runner_rows.extend(store.list_runners(sid))
+            except Exception:
+                # If the DB is corrupt or locked, we still have the manifest.
+                pass
+
+        # 7) Build the resume state.
         nxt = manifest.get_next_pending()
         next_index = nxt[0] if nxt is not None else None
         if next_index is None:
@@ -167,6 +182,7 @@ class RefereeRecovery:
                 "pidfile": pidfile,
                 "next_index": None,
                 "last_completed_index": last_completed,
+                "runner_rows": runner_rows,
                 "reason": "all rows completed; nothing to resume",
             }
         if pidfile_present and last_completed is None:
@@ -191,6 +207,7 @@ class RefereeRecovery:
             "pidfile": pidfile,
             "next_index": next_index,
             "last_completed_index": last_completed,
+            "runner_rows": runner_rows,
             "reason": reason,
         }
 

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import posixpath
 import shutil
 import time
 from typing import Dict, List
@@ -40,6 +41,9 @@ def _walk_files(root: str):
             if os.path.islink(abs_path):
                 continue
             rel_path = os.path.relpath(abs_path, root)
+            # Normalise Windows backslashes to forward slashes for
+            # cross-platform manifest stability.
+            rel_path = rel_path.replace(os.sep, "/")
             yield abs_path, rel_path
 
 
@@ -86,35 +90,40 @@ class CheckpointManager:
         # Refuse to snapshot symlinks; they make checkpoints non-reproducible.
         _refuse_symlinks(source_dir)
         ck_dir = self._checkpoint_dir(label)
-        if os.path.exists(ck_dir):
-            raise CheckpointError(f"checkpoint {label!r} already exists at {ck_dir}")
-        # Copy the entire tree into ck_dir/files/. If anything fails
-        # mid-copy we must wipe the partial ck_dir so we don't leave
-        # half-snapshots on disk.
-        files_dir = os.path.join(ck_dir, "files")
-        try:
-            shutil.copytree(source_dir, files_dir, symlinks=False)
-        except Exception:
-            if os.path.isdir(ck_dir):
-                shutil.rmtree(ck_dir, ignore_errors=True)
-            raise
-        try:
-            manifest = _build_manifest(files_dir)
-            record = {
-                "label": label,
-                "created": time.time(),
-                "source_dir": os.path.abspath(source_dir),
-                "files": manifest,
-            }
-            manifest_path = os.path.join(ck_dir, "manifest.json")
-            tmp = manifest_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(record, f, indent=2, sort_keys=True)
-            os.replace(tmp, manifest_path)
-        except Exception:
-            if os.path.isdir(ck_dir):
-                shutil.rmtree(ck_dir, ignore_errors=True)
-            raise
+        # Acquire a directory-level lock to prevent TOCTOU races between
+        # the existence check and the copytree/write.
+        lock_path = os.path.join(self.checkpoints_root, ".create.lock")
+        from pro.atomic_fs import _lock_for
+        with _lock_for(lock_path):
+            if os.path.exists(ck_dir):
+                raise CheckpointError(f"checkpoint {label!r} already exists at {ck_dir}")
+            # Copy the entire tree into ck_dir/files/. If anything fails
+            # mid-copy we must wipe the partial ck_dir so we don't leave
+            # half-snapshots on disk.
+            files_dir = os.path.join(ck_dir, "files")
+            try:
+                shutil.copytree(source_dir, files_dir, symlinks=False)
+            except Exception:
+                if os.path.isdir(ck_dir):
+                    shutil.rmtree(ck_dir, ignore_errors=True)
+                raise
+            try:
+                manifest = _build_manifest(files_dir)
+                record = {
+                    "label": label,
+                    "created": time.time(),
+                    "source_dir": os.path.abspath(source_dir),
+                    "files": manifest,
+                }
+                manifest_path = os.path.join(ck_dir, "manifest.json")
+                tmp = manifest_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(record, f, indent=2, sort_keys=True)
+                os.replace(tmp, manifest_path)
+            except Exception:
+                if os.path.isdir(ck_dir):
+                    shutil.rmtree(ck_dir, ignore_errors=True)
+                raise
 
     def _load_manifest(self, label: str) -> dict:
         manifest_path = os.path.join(self._checkpoint_dir(label), "manifest.json")
@@ -155,6 +164,12 @@ class CheckpointManager:
             )
         ck_files = os.path.join(self._checkpoint_dir(label), "files")
         # Wipe target_dir (but never its parent) before restoring.
+        # Defensive: refuse to follow a symlink so we don't destroy
+        # an unintended host directory.
+        if os.path.islink(target_dir):
+            raise CheckpointError(
+                f"refusing to restore into symlink {target_dir!r}"
+            )
         if os.path.isdir(target_dir):
             shutil.rmtree(target_dir)
         os.makedirs(target_dir, exist_ok=True)

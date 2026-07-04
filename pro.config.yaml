@@ -1,0 +1,14 @@
+---
+llm:
+  provider: openai
+  model: gpt-4o-mini
+  api_key_env: OPENAI_API_KEY
+sandbox:
+  image: pro-runner:latest
+  memory_limit: 256m
+  cpu_limit: '1.0'
+  timeout: 30
+tokens:
+  budget: 10000
+  estimate_threshold: 8000
+  hard_threshold: 9500

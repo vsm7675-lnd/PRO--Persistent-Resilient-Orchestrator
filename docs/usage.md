@@ -108,8 +108,10 @@ version: 1
 exception-protocol-generated `PENDING` with a
 `HUMAN_INTERVENTION_REQUIRED` verification message.
 
-Cells that contain newlines or `|` are base64-encoded by `Manifest` on
-write and decoded on read, so multi-line verification output is safe.
+Cells that contain newlines or `|` are base64-encoded with a `b64:` prefix
+by `Manifest` on write and decoded only when the prefix is seen on read, so
+multi-line verification output is safe and accidental base64 strings are not
+misinterpreted.
 
 ### `system_blueprint.md`
 

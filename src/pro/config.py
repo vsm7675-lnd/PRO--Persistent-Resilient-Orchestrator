@@ -4,7 +4,7 @@ import os
 from typing import Optional
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from pro.atomic_fs import safe_read
 
@@ -38,6 +38,14 @@ class TokenConfig(BaseModel):
     budget: int
     estimate_threshold: int
     hard_threshold: int
+
+    @model_validator(mode="after")
+    def check_thresholds(self):
+        if self.estimate_threshold >= self.hard_threshold:
+            raise ValueError("estimate_threshold must be < hard_threshold")
+        if self.hard_threshold > self.budget:
+            raise ValueError("hard_threshold must be <= budget")
+        return self
 
 
 class ProConfig(BaseModel):

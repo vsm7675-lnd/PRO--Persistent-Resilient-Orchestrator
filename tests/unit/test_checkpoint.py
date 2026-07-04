@@ -43,11 +43,11 @@ def test_create_checkpoint_and_structure(tmp_path):
         record = json.load(f)
     assert record["label"] == "snap1"
     files = record["files"]
-    # Manifest keys are relative paths
+    # Manifest keys are normalised to forward slashes for cross-platform stability.
     assert set(files.keys()) == {
         "a.txt",
-        os.path.join("sub", "b.txt"),
-        os.path.join("sub", "deeper", "c.txt"),
+        "sub/b.txt",
+        "sub/deeper/c.txt",
     }
     # SHA256 of "alpha"
     assert files["a.txt"] == hashlib.sha256(b"alpha").hexdigest()

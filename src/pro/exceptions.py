@@ -37,8 +37,8 @@ class CircuitBreaker:
         """Record a failure for `index`. Only RETRYABLE failures count toward the budget.
 
         NON_RETRYABLE failures trip the breaker immediately. UNKNOWN
-        (which the protocol layer maps to NON_RETRYABLE before calling)
-        is also treated as a halt here, for belt-and-braces safety.
+        is ignored here because the protocol layer maps it to
+        NON_RETRYABLE before calling this method.
         """
         if tag == RETRYABLE:
             self._counts[index] = self._counts.get(index, 0) + 1
@@ -46,8 +46,8 @@ class CircuitBreaker:
             # Immediate halt: a NON_RETRYABLE failure means we should
             # never retry this index. Trip the breaker now.
             self._counts[index] = self.max_retries + 1
-        # UNKNOWN: ignore here. The protocol layer is responsible for
-        # mapping UNKNOWN -> NON_RETRYABLE before calling this method.
+        # UNKNOWN: intentionally ignored. The protocol layer maps
+        # UNKNOWN -> NON_RETRYABLE before calling this method.
 
 
     def reset(self, index: int) -> None:

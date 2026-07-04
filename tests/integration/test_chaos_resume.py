@@ -73,6 +73,7 @@ class _Referee:
         self.state.add_runner(
             self.session_id, index=0, status="RUNNING", pid=pid
         )
+        self.state.commit()
 
     def stop(self) -> None:
         self._drop_pidfile()
@@ -134,6 +135,12 @@ class _Docker:
     def stop(self, name: str) -> None:
         if name in self.containers:
             self.containers[name]["running"] = False
+            return
+        # Also allow stopping by container id.
+        for info in self.containers.values():
+            if info.get("id") == name:
+                info["running"] = False
+                return
 
     async def fake(self, *args, **kwargs):
         cmd = list(args)
@@ -260,12 +267,11 @@ def test_a_kill_runner_mid_execution_then_resume(
         # 4. Kill the runner (SIGTERM via docker kill)
         asyncio.run(mgr.kill(rid_001))
         # Container is no longer running
-        cname = mgr._runners  # not present anymore (kill removed it)
-        assert rid_001 not in cname
-        # And docker.inspect would have returned false
-        assert docker.containers[docker.containers.__iter__().__next__()]["running"] is True or any(
+        assert rid_001 not in mgr._runners
+        # The fake docker backend should reflect that the container was stopped.
+        assert any(
             v["running"] is False for v in docker.containers.values()
-        )
+        ), "expected at least one container to be stopped after kill"
 
         # 5. Resume: new Manifest instance loads from disk, the checkpoint
         # verifies, and we mark 001 COMPLETED with the runner's stored output.

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import time
 import uuid
 from typing import Dict, List, Optional, Tuple
@@ -20,11 +21,22 @@ class RunnerError(RuntimeError):
 # workspace location (and is where pytest's tmp_path lives). The
 # container-side /tmp is mounted as a tmpfs anyway, but the host path
 # /tmp/<project> is a legitimate scratch area.
-_FORBIDDEN_HOST_PREFIXES = (
+_FORBIDDEN_HOST_PREFIXES = [
     "/etc", "/var", "/home", "/root", "/usr", "/bin", "/sbin",
     "/lib", "/opt", "/srv", "/boot", "/proc", "/sys", "/dev",
     "/run", "/mnt", "/media",
-)
+]
+
+if sys.platform == "win32":
+    # Windows system directories that must never be mounted.
+    # We deliberately do NOT include C:\Users because legitimate
+    # project workspaces often live under C:\Users\<name>\...
+    _FORBIDDEN_HOST_PREFIXES += [
+        "C:\\Windows",
+        "C:\\Windows\\System32",
+        "C:\\Program Files",
+        "C:\\Program Files (x86)",
+    ]
 
 # Host directory name patterns that, if mounted, almost certainly
 # represent a misconfiguration rather than a deliberate workspace.
@@ -38,8 +50,18 @@ def _validate_host_path(path: str, role: str) -> None:
         raise RunnerError(
             f"{role} path {path!r} resolves to a forbidden host root ({ap!r})"
         )
+    # Also check a POSIX-normalized form so that on Windows a path like
+    # C:\etc still matches the "/etc" rule.
+    ap_posix = ap.replace(os.sep, "/")
     for bad in _FORBIDDEN_HOST_PREFIXES:
+        # Native separator match (e.g. C:\Windows\...)
         if ap == bad or ap.startswith(bad + os.sep):
+            raise RunnerError(
+                f"{role} path {path!r} (resolves to {ap!r}) is on the "
+                f"forbidden-host-path list (prefix {bad!r})"
+            )
+        # POSIX separator match (e.g. /etc or C:/etc)
+        if os.sep != "/" and (ap_posix == bad or ap_posix.startswith(bad + "/")):
             raise RunnerError(
                 f"{role} path {path!r} (resolves to {ap!r}) is on the "
                 f"forbidden-host-path list (prefix {bad!r})"
@@ -255,12 +277,82 @@ class RunnerManager:
         }
         rc, stdout, stderr = await self._run_docker(args, timeout=host_timeout)
         if rc != 0:
+            # Best-effort kill the container by name in case the CLI timed out
+            # and left it running.
+            try:
+                await self._run_docker([self.docker_bin, "kill", name], timeout=10)
+            except RunnerError:
+                pass
             self._runners.pop(runner_id, None)
             raise RunnerError(
                 f"docker run failed (rc={rc}): {stderr.strip() or stdout.strip()}"
             )
         # `docker run -d` prints the container id on its first line.
-        self._runners[runner_id]["container_id"] = stdout.strip().splitlines()[0]
+        lines = stdout.strip().splitlines()
+        if not lines:
+            raise RunnerError("docker run produced no container id")
+        self._runners[runner_id]["container_id"] = lines[0]
+        # Capture the host PID of the docker CLI subprocess so the reaper
+        # can target it precisely if the referee crashes.
+        # Note: this is the PID of the `docker` client process, not the
+        # containerd shim. The reaper uses this as a heuristic.
+        return runner_id
+
+    async def attach(self, container_id: str) -> str:
+        """Adopt an existing container without spawning a new one.
+
+        Verifies the container is still running via docker inspect.
+        Returns a new runner_id that maps to the existing container.
+        """
+        if self._closed:
+            raise RunnerError("RunnerManager is closed")
+        rc, stdout, _stderr = await self._run_docker(
+            [
+                self.docker_bin,
+                "inspect",
+                "--format",
+                "{{.State.Running}}",
+                container_id,
+            ],
+            timeout=10,
+        )
+        if rc != 0 or stdout.strip().lower() != "true":
+            raise RunnerError(f"container {container_id!r} is not running")
+        runner_id = uuid.uuid4().hex
+        self._runners[runner_id] = {
+            "name": self._container_name(runner_id),
+            "container_id": container_id,
+            "command": [],
+            "spawned_at": time.time(),
+        }
+        return runner_id
+
+    async def attach_by_name(self, name: str) -> str:
+        """Adopt an existing container by its docker name.
+
+        Returns a new runner_id that maps to the existing container.
+        """
+        if self._closed:
+            raise RunnerError("RunnerManager is closed")
+        rc, stdout, _stderr = await self._run_docker(
+            [
+                self.docker_bin,
+                "inspect",
+                "--format",
+                "{{.State.Running}}",
+                name,
+            ],
+            timeout=10,
+        )
+        if rc != 0 or stdout.strip().lower() != "true":
+            raise RunnerError(f"container {name!r} is not running")
+        runner_id = uuid.uuid4().hex
+        self._runners[runner_id] = {
+            "name": name,
+            "container_id": name,  # fall back to name as identifier
+            "command": [],
+            "spawned_at": time.time(),
+        }
         return runner_id
 
     async def is_alive(self, runner_id: str) -> bool:
@@ -286,6 +378,50 @@ class RunnerManager:
             return False
         return stdout.strip().lower() == "true"
 
+    async def wait(self, runner_id: str) -> int:
+        """Block until the container exits and return its exit code.
+
+        If the container is already stopped, `docker wait` returns
+        immediately with the exit code.
+        """
+        rec = self._runners.get(runner_id)
+        if not rec:
+            raise RunnerError(f"unknown runner {runner_id!r}")
+        target = rec.get("container_id") or rec["name"]
+        rc, stdout, _stderr = await self._run_docker(
+            [self.docker_bin, "wait", target], timeout=300
+        )
+        if rc != 0:
+            raise RunnerError(f"docker wait failed for {target!r}")
+        try:
+            return int(stdout.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            return -1
+
+    async def get_exit_code(self, runner_id: str) -> int:
+        """Return the container's exit code via docker inspect.
+
+        Does not block; returns -1 if the container is unknown or still running.
+        """
+        rec = self._runners.get(runner_id)
+        if not rec:
+            raise RunnerError(f"unknown runner {runner_id!r}")
+        target = rec.get("container_id") or rec["name"]
+        args = [
+            self.docker_bin,
+            "inspect",
+            "--format",
+            "{{.State.ExitCode}}",
+            target,
+        ]
+        rc, stdout, _stderr = await self._run_docker(args, timeout=10)
+        if rc != 0:
+            return -1
+        try:
+            return int(stdout.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            return -1
+
     async def kill(self, runner_id: str) -> None:
         """Send docker kill to the container and wait for it to exit."""
         rec = self._runners.get(runner_id)
@@ -302,7 +438,15 @@ class RunnerManager:
             await self._run_docker(wait_args, timeout=60)
         except RunnerError:
             pass
-        self._runners.pop(runner_id, None)
+        # Only drop the record after the container is confirmed gone
+        # (or we gave up waiting). This prevents callers from thinking
+        # the runner is dead while it is still running.
+        try:
+            alive = await self.is_alive(runner_id)
+        except RunnerError:
+            alive = False
+        if not alive:
+            self._runners.pop(runner_id, None)
 
     async def get_logs(self, runner_id: str) -> Tuple[str, str]:
         """Return (stdout, stderr) captured from the container."""

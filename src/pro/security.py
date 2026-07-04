@@ -1,7 +1,7 @@
 """SecurityProfile: derive hardened docker run flags from a SandboxConfig."""
 
 import os
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from pro.config import SandboxConfig
 
@@ -58,13 +58,17 @@ class SecurityProfile:
 
     def __init__(
         self,
-        extra_required: List = None,
+        extra_required: Optional[List] = None,
+        base_dir: Optional[str] = None,
     ) -> None:
         """Optionally tighten the required-flag set beyond the defaults.
 
         Each entry of `extra_required` may be a single-token string
         (e.g. `"--no-imagination"`) or a tuple of tokens that must
         appear consecutively in the argv (e.g. `("--user", "65532")`).
+
+        `base_dir` is the project root used to resolve allowed host-path
+        prefixes dynamically instead of at import time.
         """
         self.required_flags: List[tuple] = list(_REQUIRED_FLAGS)
         if extra_required:
@@ -73,6 +77,7 @@ class SecurityProfile:
                     self.required_flags.append((item,))
                 else:
                     self.required_flags.append(tuple(item))
+        self._base_dir = base_dir
 
 
     # The canonical (single source of truth) security flags. Every
@@ -149,36 +154,23 @@ class SecurityProfile:
         missing: List[tuple] = []
         for seq in self.required_flags:
             n = len(seq)
-            # Try the canonical (sequence-as-tokens) match first.
+            # 1) Canonical sequence-as-tokens match.
             if any(flags[i : i + n] == list(seq) for i in range(len(flags) - n + 1)):
                 continue
-            # If the required sequence is the two-token form
-            # (e.g. ("--network", "none")), accept the merged `=`
-            # token (e.g. "--network=none") as an equivalent.
-            if n == 2 and not seq[0].startswith("-"):
-                # Not a flag pair, skip
-                pass
+            # 2) Two-token required flag → accept merged `=` form.
             if n == 2 and seq[0].startswith("-"):
                 merged = f"{seq[0]}={seq[1]}"
                 if merged in flags:
                     continue
-                # And the inverse: if the required sequence is the
-                # merged form, accept the two-token split.
-                if not seq[0].endswith("=" + seq[1]) and f"{seq[0]}=" in flags[0] if flags else False:
-                    # Sequence starts with merged, accept split too
-                    pass
-            # If required is the merged form (e.g. ("--network=none",)),
-            # accept the two-token split form too.
+            # 3) Merged required flag → accept two-token split form.
             if n == 1 and "=" in seq[0]:
                 base = seq[0].split("=", 1)[0]
                 value = seq[0].split("=", 1)[1]
-                for i in range(len(flags) - 1):
-                    if flags[i] == base and flags[i + 1] == value:
-                        break
-                else:
-                    missing.append(seq)
+                if any(
+                    flags[i] == base and flags[i + 1] == value
+                    for i in range(len(flags) - 1)
+                ):
                     continue
-                continue
             missing.append(seq)
         if missing:
             raise ValueError(
@@ -192,19 +184,24 @@ class SecurityProfile:
                 )
 
 
-    # Allowed host-path prefixes for bind mounts. Anything else is denied
-    # when the user passes a custom -v via RunnerManager. This is the second
-    # line of defence after _is_forbidden: even if a clever argv sneaks past,
-    # the host-path validator on the runner side will reject it.
-    allowed_host_prefixes: Tuple[str, ...] = (
-        os.path.abspath("workspace"),
-        os.path.abspath("output"),
-        os.path.abspath("input"),
-        os.path.abspath("state"),
-    )
+    @property
+    def allowed_host_prefixes(self) -> Tuple[str, ...]:
+        """Return allowed host-path prefixes resolved against the project root.
+
+        Computed dynamically so chdir() after import does not invalidate
+        the prefix list.
+        """
+        base = self._base_dir or os.getcwd()
+        return (
+            os.path.abspath(os.path.join(base, "workspace")),
+            os.path.abspath(os.path.join(base, "output")),
+            os.path.abspath(os.path.join(base, "input")),
+            os.path.abspath(os.path.join(base, "state")),
+        )
 
 
 # A module-level default profile for callers that don't need to customise.
 DEFAULT = SecurityProfile()
+
 
 

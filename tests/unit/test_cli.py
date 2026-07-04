@@ -40,11 +40,17 @@ def test_init_creates_correct_structure(tmp_path) -> None:
         assert os.path.isdir(".pro/checkpoints")
         assert os.path.isfile("system_blueprint.md")
         assert os.path.isfile("manifest.md")
+        assert os.path.isfile("pro.config.yaml")
 
         with open("system_blueprint.md", "r", encoding="utf-8") as f:
             bp = f.read()
         for key in ("version:", "project:", "checkpoint_policy:"):
             assert key in bp
+
+        with open("pro.config.yaml", "r", encoding="utf-8") as f:
+            cfg = f.read()
+        for key in ("llm:", "sandbox:", "tokens:"):
+            assert key in cfg
 
         from pro.manifest import Manifest
 
@@ -81,10 +87,13 @@ def test_run_dry_run_uses_mocks(tmp_path) -> None:
         assert plan["next_pending"] is not None
 
 
-def test_run_real_uses_recovery_state(tmp_path) -> None:
+def test_run_real_uses_recovery_state(tmp_path, monkeypatch) -> None:
     """`run` (no --dry-run) should consult RefereeRecovery and emit a plan."""
     with _chdir(str(tmp_path)):
         assert main(["init"]) == cli.EXIT_OK
+        # Pretend docker exists so recovery proceeds; the actual subprocess
+        # will still fail because real docker is not running in this test.
+        monkeypatch.setattr("pro.cli.shutil.which", lambda _cmd: "/usr/bin/docker")
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -93,6 +102,20 @@ def test_run_real_uses_recovery_state(tmp_path) -> None:
         # The output should mention a resume plan, not throw.
         assert "action" in out
         assert rc in (cli.EXIT_OK, cli.EXIT_ERROR, cli.EXIT_HUMAN_STOP)
+
+
+def test_run_real_without_docker_is_user_friendly(tmp_path, monkeypatch) -> None:
+    """If Docker is not installed, `run` should print a helpful message."""
+    with _chdir(str(tmp_path)):
+        assert main(["init"]) == cli.EXIT_OK
+        monkeypatch.setattr("pro.cli.shutil.which", lambda _cmd: None)
+
+        buf = io.StringIO()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            rc = main(["run", "--manifest", "manifest.md"])
+        assert rc == cli.EXIT_ERROR
+        assert "Docker is not installed" in err.getvalue()
 
 
 def test_stop_writes_flag(tmp_path) -> None:

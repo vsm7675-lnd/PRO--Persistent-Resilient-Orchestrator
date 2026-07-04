@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pro"
 version = "0.1.0"
-description = "Crash-proof, manifest-driven orchestration for sandboxed tasks."
+description = "PRO — Persistent Resilient Orchestrator. Crash-proof, manifest-driven orchestration for sandboxed tasks."
 readme = "README.md"
-license = { text = "TBD" }
+license = { text = "Apache-2.0" }
 authors = [
     { name = "PRO contributors" },
 ]
@@ -31,8 +31,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Software Development :: Build Tools",
+    "License :: OSI Approved :: Apache Software License",
     "Topic :: System :: Systems Administration",
 ]
 # Runtime dependencies. Kept intentionally small — every package here
@@ -55,17 +57,15 @@ dev = [
     "mypy>=1.7",
     "types-PyYAML",
 ]
-# `docs` builds the Sphinx docs (used by docs/).
-docs = [
-    "sphinx>=7.2",
-    "sphinx-rtd-theme>=1.3",
-]
+# `docs` extra is reserved for future Sphinx builds.
+# Currently docs/ contains Markdown only; no build dependencies required.
+docs = []
 
 [project.urls]
-Homepage = "https://github.com/example/pro"
-Documentation = "https://github.com/example/pro/tree/main/docs"
-Repository = "https://github.com/example/pro"
-Issues = "https://github.com/example/pro/issues"
+Homepage = "https://github.com/vsm7675-lnd/PRO--Persistent-Resilient-Orchestrator"
+Documentation = "https://github.com/vsm7675-lnd/PRO--Persistent-Resilient-Orchestrator/tree/main/docs"
+Repository = "https://github.com/vsm7675-lnd/PRO--Persistent-Resilient-Orchestrator"
+Issues = "https://github.com/vsm7675-lnd/PRO--Persistent-Resilient-Orchestrator/issues"
 
 # The CLI entry point. `pro` (and `python -m pro`) both work.
 [project.scripts]

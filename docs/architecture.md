@@ -55,7 +55,8 @@ raises `HumanInterventionRequired` so a human can decide.
 A markdown file with YAML frontmatter and a markdown table. The manifest is
 the source of truth for what work to do and in what order. Updates are
 written atomically (via `atomic_write`) and parsed defensively: cells that
-contain newlines or `|` are base64-encoded on write and decoded on read.
+contain newlines or `|` are base64-encoded with a `b64:` prefix on write and
+decoded only when the prefix is present on read.
 
 ### StateStore (`pro/state_store.py`, `pro/database.py`)
 

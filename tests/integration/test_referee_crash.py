@@ -45,6 +45,7 @@ class _Referee:
         self._session_id = (
             state.create_session(manifest_path) if manifest_path else None
         )
+        state.commit()
         self._in_flight: set = set()
         self._last_runner: dict = {}
 
@@ -136,6 +137,7 @@ class _Referee:
         #    that one (NOT a freshly-generated uuid) so subsequent
         #    complete_runner / update_runner calls target the right row.
         rid = self.state.add_runner(sid, index=index, status="RUNNING")
+        self.state.commit()
         self._in_flight.add((sid, index))
         self._last_runner[(sid, index)] = rid
         self.spawn_log.append({"index": index, "runner_id": rid, "reused": False})
@@ -143,6 +145,7 @@ class _Referee:
 
     def complete_runner(self, index: int, runner_id: str) -> None:
         self.state.update_runner(runner_id, status="COMPLETED")
+        self.state.commit()
         self._in_flight.discard((self._session_id, index))
 
 

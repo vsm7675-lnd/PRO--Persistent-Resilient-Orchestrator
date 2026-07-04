@@ -14,14 +14,15 @@ HARD = "HARD"
 
 
 class TokenBudgetExceeded(RuntimeError):
-    """Raised when usage crosses the HARD threshold (95% by default)."""
+    """Raised when usage crosses the HARD threshold or drifts too far."""
 
-    def __init__(self, used: int, hard: int) -> None:
+    def __init__(self, used: int, limit: int, reason: str = "hard limit") -> None:
         super().__init__(
-            f"Token budget exceeded: used {used} of hard limit {hard}"
+            f"Token budget exceeded: used {used} of {reason} {limit}"
         )
         self.used = used
-        self.hard = hard
+        self.limit = limit
+        self.reason = reason
 
 
 def _get_encoder(encoding_name: str = "cl100k_base") -> "tiktoken.Encoding":
@@ -77,6 +78,8 @@ class TokenClamp:
         self._used = 0
         self._stream_buffer: str = ""
         self._tier: str = ESTIMATE
+        # Flush threshold in characters derived from stream_buffer_pct.
+        self._buffer_flush_chars = max(1, int(self.budget * self.stream_buffer_pct))
 
 
     @property
@@ -100,7 +103,7 @@ class TokenClamp:
         self._used = max(self._used, n)
         self._tier = ESTIMATE
         if self._used >= int(self.budget * self.hard_pct):
-            raise TokenBudgetExceeded(self._used, self.hard_limit)
+            raise TokenBudgetExceeded(self._used, self.hard_limit, reason="hard limit")
         return self._used
 
     def stream_chunk(self, chunk: str) -> None:
@@ -114,11 +117,15 @@ class TokenClamp:
             return
         self._tier = STREAM
         # Guard against an unbounded buffer (P0-8).
+        if len(chunk) > _MAX_BUFFER_CHARS:
+            # A single huge chunk would overflow the buffer even after
+            # dropping; truncate it to the max allowed size.
+            chunk = chunk[-_MAX_BUFFER_CHARS:]
         if len(self._stream_buffer) + len(chunk) > _MAX_BUFFER_CHARS:
             self._stream_buffer = ""  # drop, don't grow
         self._stream_buffer += chunk
-        # Flush in ~512-char windows so partial.log is updated frequently
-        if len(self._stream_buffer) >= 512:
+        # Flush when the buffer reaches the configured threshold.
+        if len(self._stream_buffer) >= self._buffer_flush_chars:
             self._flush_buffer()
         try:
             n = self._count(chunk)
@@ -132,7 +139,7 @@ class TokenClamp:
         if self._used >= self.hard_limit:
             # Make sure the partial is on disk for forensics
             self._flush_buffer()
-            raise TokenBudgetExceeded(self._used, self.hard_limit)
+            raise TokenBudgetExceeded(self._used, self.hard_limit, reason="hard limit")
 
     def _flush_buffer(self) -> None:
         if not self._stream_buffer:
@@ -166,5 +173,6 @@ class TokenClamp:
                 raise TokenBudgetExceeded(
                     actual,
                     int(high),
+                    reason="audit drift",
                 )
         self._used = actual

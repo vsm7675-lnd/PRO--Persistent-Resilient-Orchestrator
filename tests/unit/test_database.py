@@ -62,6 +62,8 @@ def test_secret_scrubbing_on_update(tmp_path):
         )
 
 
+        # Flush so the new raw connection can see the row.
+        store.commit()
         # Read directly from sqlite to confirm raw values are NOT on disk.
         conn = sqlite3.connect(store.db_path)
         try:
@@ -107,3 +109,33 @@ def test_secret_scrubbing_on_update(tmp_path):
     assert "LEAK" not in _MASK
     assert "shhh" not in _MASK
     assert "hunter2" not in _MASK
+
+
+def test_update_session_status(tmp_path):
+    """update_session must mutate the session status column."""
+    store = SQLiteStateStore(str(tmp_path / "sess.db"))
+    try:
+        sid = store.create_session("m/manifest.md")
+        session = store.get_session(sid)
+        assert session["status"] == "ACTIVE"
+
+        store.update_session(sid, status="COMPLETED")
+        session = store.get_session(sid)
+        assert session["status"] == "COMPLETED"
+
+        store.update_session(sid, status="PAUSED")
+        session = store.get_session(sid)
+        assert session["status"] == "PAUSED"
+    finally:
+        store.close()
+
+
+def test_update_session_rejects_unknown_column(tmp_path):
+    """update_session must raise ValueError for unknown columns."""
+    store = SQLiteStateStore(str(tmp_path / "sess2.db"))
+    try:
+        sid = store.create_session("m/manifest.md")
+        with pytest.raises(ValueError, match="unknown session column"):
+            store.update_session(sid, status="COMPLETED", bogus_field=123)
+    finally:
+        store.close()

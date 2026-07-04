@@ -1,0 +1,23 @@
+# Compose file for local development and demos.
+#
+# Usage:
+#   docker compose build runner
+#   docker compose run --rm runner sh -c "echo hello from pro-runner"
+#
+# The `runner` service is the image PRO will reference in pro.config.yaml.
+
+services:
+  runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pro-runner:latest
+    # Read-only root + tmpfs matches the flags SecurityProfile applies.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m

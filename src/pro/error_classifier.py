@@ -25,7 +25,7 @@ _PATTERNS = [
     # --- NON_RETRYABLE -----------------------------------------------------
     (re.compile(r"\bSyntaxError\b"), NON_RETRYABLE, 0.99),
     (re.compile(r"\bValidationError\b"), NON_RETRYABLE, 0.99),
-    (re.compile(r"\bpydantic[^.\n]*ValidationError\b"), NON_RETRYABLE, 0.99),
+    (re.compile(r"\bpydantic.*ValidationError\b", re.DOTALL), NON_RETRYABLE, 0.99),
     (re.compile(r"\bAssertionError\b"), NON_RETRYABLE, 0.99),
     (re.compile(r"\bassertion\b", re.IGNORECASE), NON_RETRYABLE, 0.9),
     (re.compile(r"\b(IndentationError|TabError|NameError|ImportError)\b"), NON_RETRYABLE, 0.9),

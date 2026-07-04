@@ -61,8 +61,16 @@ from pro.checkpoint import CheckpointError, CheckpointManager
 # --------------------------------------------------------------- secrets
 from pro.secrets import SecretsError, load as load_secret, scrub_dict
 
-# ----------------------------------------------------------------- cli
-from pro.cli import main as cli_main
+# ----------------------------------------------------------------- cli (lazy)
+_cli_main = None
+
+def cli_main():
+    """Lazy import wrapper so importing `pro` does not pull in argparse/asyncio."""
+    global _cli_main
+    if _cli_main is None:
+        from pro.cli import main as _main
+        _cli_main = _main
+    return _cli_main
 
 # -------------------------------------------------------- process reaping
 from pro.reaper import ProcessReaper

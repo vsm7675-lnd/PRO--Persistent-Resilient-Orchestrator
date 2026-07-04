@@ -30,7 +30,7 @@ def _lock_for(path: str) -> FileLock:
 def atomic_write(filepath: str, content: str) -> None:
     """Write content to filepath atomically using tmp file + filelock + os.replace."""
     with _lock_for(filepath):
-        dirpath = os.path.dirname(os.path.abspath(filepath))
+        dirpath = os.path.dirname(os.path.abspath(filepath)) or "."
         fd, tmp_path = tempfile.mkstemp(dir=dirpath, prefix=".tmp_", text=True)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
