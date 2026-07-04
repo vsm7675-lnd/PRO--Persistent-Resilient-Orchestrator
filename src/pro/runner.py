@@ -59,8 +59,25 @@ if sys.platform == "win32":
 _FORBIDDEN_HOST_EXACT = {"/", ""}
 
 
+def _is_directly_under(prefix: str, path: str, sep: str) -> bool:
+    """Return True if `path` is `prefix` or `prefix` plus exactly one component."""
+    if path == prefix:
+        return True
+    if not path.startswith(prefix + sep):
+        return False
+    remainder = path[len(prefix) + len(sep) :]
+    # remainder may be empty (trailing separator) or a single component.
+    return sep not in remainder.rstrip(sep)
+
+
 def _validate_host_path(path: str, role: str) -> None:
-    """Refuse to bind-mount a host path that is on the deny-list."""
+    """Refuse to bind-mount a host path that is on the deny-list.
+
+    We forbid the exact root (e.g. ``/home``) and its immediate children
+    (e.g. ``/home/alice``) because those are personal/system directories.
+    Deeper project paths such as ``/home/runner/work/repo/demo/workspace``
+    are legitimate workspaces and are allowed.
+    """
     ap = os.path.abspath(path)
     if ap in _FORBIDDEN_HOST_EXACT:
         raise RunnerError(f"{role} path {path!r} resolves to a forbidden host root ({ap!r})")
@@ -69,13 +86,13 @@ def _validate_host_path(path: str, role: str) -> None:
     ap_posix = ap.replace(os.sep, "/")
     for bad in _FORBIDDEN_HOST_PREFIXES:
         # Native separator match (e.g. C:\Windows\...)
-        if ap == bad or ap.startswith(bad + os.sep):
+        if _is_directly_under(bad, ap, os.sep):
             raise RunnerError(
                 f"{role} path {path!r} (resolves to {ap!r}) is on the "
                 f"forbidden-host-path list (prefix {bad!r})"
             )
         # POSIX separator match (e.g. /etc or C:/etc)
-        if os.sep != "/" and (ap_posix == bad or ap_posix.startswith(bad + "/")):
+        if os.sep != "/" and _is_directly_under(bad, ap_posix, "/"):
             raise RunnerError(
                 f"{role} path {path!r} (resolves to {ap!r}) is on the "
                 f"forbidden-host-path list (prefix {bad!r})"
